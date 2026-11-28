@@ -350,7 +350,7 @@ impl Table {
             data: &data,
             pos: 0,
         };
-        if r.bytes(4)? != b"TFWM" || r.u8()? != 5 {
+        if r.bytes(4)? != b"TFWM" || r.u8()? != 6 {
             return Err("bad header".into());
         }
         let count = r.u16()? as usize;
@@ -403,16 +403,7 @@ impl Table {
             let fw_bold = (0..=(MAX_PPEM - MIN_PPEM))
                 .map(|_| r.u16())
                 .collect::<Result<Vec<_>, String>>()?;
-            let n_ppem = r.u8()? as usize;
-            let mut deltas = Vec::with_capacity(n_ppem);
-            for _ in 0..n_ppem {
-                let ppem = r.u8()?;
-                let n_d = r.u16()? as usize;
-                let list = (0..n_d)
-                    .map(|_| Ok((r.u16()?, r.u16()?)))
-                    .collect::<Result<Vec<_>, String>>()?;
-                deltas.push((ppem, list));
-            }
+            let deltas = read_deltas(&mut r, &linear, units_per_em)?;
             by_family.entry(name.clone()).or_default().push(faces.len());
             faces.push(Face {
                 name,
@@ -868,6 +859,60 @@ pub fn device_advance_in(
             run.ppem,
         )
         .map(|px| Twips::from_pixels(f64::from(px)))
+}
+
+/// The v6 deltas section: per glyph (column) a 250-bit size bitmap, then each
+/// set size's advance as an i8 residual from a prediction (the rounded linear
+/// advance, or the column's previous advance for a glyph without one; -128
+/// escapes to a u16 advance). Rebuilt here into per-size lists sorted by glyph.
+fn read_deltas(
+    r: &mut Reader,
+    linear: &[u16],
+    units_per_em: u32,
+) -> Result<Vec<(u8, Vec<(u16, u16)>)>, String> {
+    const SIZES: usize = (MAX_PPEM - MIN_PPEM + 1) as usize;
+    let columns = r.u16()? as usize;
+    let indices = (0..columns)
+        .map(|_| r.u16())
+        .collect::<Result<Vec<_>, _>>()?;
+    let bitmaps = r.bytes(columns * 32)?.to_vec();
+    let mut by_size: Vec<Vec<(u16, u16)>> = vec![Vec::new(); SIZES];
+    for (column, &index) in indices.iter().enumerate() {
+        let bitmap = &bitmaps[column * 32..column * 32 + 32];
+        let own = linear
+            .get(index as usize)
+            .copied()
+            .ok_or("delta index out of range")?;
+        let mut previous = 0u32;
+        for (slot, list) in by_size.iter_mut().enumerate() {
+            if bitmap[slot / 8] >> (slot % 8) & 1 == 0 {
+                continue;
+            }
+            let ppem = MIN_PPEM + slot as u32;
+            let residual = r.u8()? as i8;
+            let advance = if residual == -128 {
+                u32::from(r.u16()?)
+            } else {
+                let predicted = if own == 0xFFFF {
+                    previous
+                } else {
+                    round_half_up(u32::from(own), ppem, units_per_em)
+                };
+                predicted
+                    .checked_add_signed(i32::from(residual))
+                    .ok_or("negative advance")?
+            };
+            let advance = u16::try_from(advance).map_err(|_| "advance too large")?;
+            list.push((index, advance));
+            previous = u32::from(advance);
+        }
+    }
+    Ok(by_size
+        .into_iter()
+        .enumerate()
+        .filter(|(_, list)| !list.is_empty())
+        .map(|(slot, list)| ((MIN_PPEM as usize + slot) as u8, list))
+        .collect())
 }
 
 struct Reader<'a> {
