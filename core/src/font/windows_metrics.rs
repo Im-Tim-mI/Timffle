@@ -269,6 +269,26 @@ impl Face {
         {
             return Some(u32::from(w));
         }
+        if ppem > MAX_PPEM {
+            // Above the table: the width keeps the offset from 1 em of the
+            // largest measured size of the same parity (the fixed-pitch CJK
+            // fonts are a pixel wider at every odd size: NSimSun 漢 at 257 px
+            // is 258; survey12, 3,040 of 3,040 rows from 256 to 2000 px, 257
+            // its only odd size above the table). Only a
+            // plain offset of 0–2 px carries over (not Dotum's narrower bold).
+            let reference = if (ppem - MAX_PPEM).is_multiple_of(2) {
+                MAX_PPEM
+            } else {
+                MAX_PPEM - 1
+            };
+            if let Some(&w) = table.get((reference - MIN_PPEM) as usize)
+                && let Some(offset) = u32::from(w).checked_sub(reference)
+                && w != 0
+                && offset <= 2
+            {
+                return Some(ppem + offset);
+            }
+        }
         None
     }
 
@@ -943,6 +963,17 @@ mod tests {
     fn adv(name: &str, bold: bool, c: char, ppem: u32) -> Option<u32> {
         let t = table();
         t.advance(t.resolve(name).family(), bold, false, c, ppem)
+    }
+
+    #[test]
+    fn fixed_pitch_cjk_odd_sizes_above_the_table() {
+        // survey12: NSimSun / MS Gothic ideographs and kana are a pixel wider
+        // at odd sizes above 255 px too; proportional fonts stay at 1 em.
+        assert_eq!(adv("NSimSun", false, '漢', 257), Some(258));
+        assert_eq!(adv("NSimSun", false, '漢', 256), Some(256));
+        assert_eq!(adv("MS Gothic", false, 'あ', 257), Some(258));
+        assert_eq!(adv("MS Gothic", false, 'あ', 1000), Some(1000));
+        assert_eq!(adv("SimSun", false, '漢', 257), Some(257));
     }
 
     #[test]
