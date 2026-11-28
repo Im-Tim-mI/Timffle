@@ -710,6 +710,15 @@ impl Table {
         // (surveyed fallback glyphs the font itself lacks, Leelawadee's Greek…).
         // A zero-advance glyph (a combining mark) stays zero when emboldened.
         let embolden = |advance: u32| advance + u32::from(synthetic_bold && advance != 0);
+        if is_assigned_thai(c) && !OWN_THAI.contains(&family) && family != BITMAP_FAMILY {
+            // Thai in a font without Thai of its own is Leelawadee UI's, its
+            // real bold face for bold text — combining marks included, which
+            // emboldening does not widen (survey9: every font, style and size
+            // 6–255 px, 613,408 of 613,408 assigned Thai characters). Windows'
+            // bitmap Courier keeps its own stored fallback widths.
+            let (leelawadee, _) = self.face(THAI_FALLBACK, bold, false)?;
+            return leelawadee.advance(c, ppem);
+        }
         if let Some(index) = face.index_of(c)
             && let Some(advance) = face.delta(index, ppem)
         {
@@ -753,8 +762,9 @@ impl Table {
         } else {
             return None;
         };
+        // A zero-advance fallback glyph (a combining mark) stays zero in bold.
         let (face, _) = self.face(fallback, false, false)?;
-        face.advance(c, ppem).map(|a| a + u32::from(bold))
+        face.advance(c, ppem).map(|a| a + u32::from(bold && a != 0))
     }
 }
 
@@ -812,6 +822,14 @@ fn is_halfwidth(c: char) -> bool {
 fn is_thai(c: char) -> bool {
     matches!(u32::from(c), 0x0E00..=0x0E7F)
 }
+
+/// Thai letters, marks, digits and signs (unassigned code points excluded).
+fn is_assigned_thai(c: char) -> bool {
+    matches!(u32::from(c), 0x0E01..=0x0E3A | 0x0E3F..=0x0E5B)
+}
+
+/// The Windows fonts with Thai glyphs of their own.
+const OWN_THAI: [&str; 3] = ["leelawadee ui", "tahoma", "microsoft sans serif"];
 
 fn is_kana(c: char) -> bool {
     matches!(u32::from(c), 0x3040..=0x30FF)
@@ -1056,6 +1074,18 @@ mod tests {
             assert_eq!(adv("MingLiU", false, '\u{9FCB}', ppem), Some(ppem + 1));
         }
         assert_eq!(adv("MingLiU", false, '\u{5E98}', 8), Some(8));
+    }
+
+    #[test]
+    fn thai_of_fonts_without_thai_is_leelawadees_and_marks_stay_unwidened() {
+        // survey9: Thai marks in SimSun are Leelawadee UI's (152 px at 255 px,
+        // not the stored 151), its bold face for bold text (no emboldening
+        // pixel); zero-advance fallback marks stay zero in bold.
+        assert_eq!(adv("SimSun", true, '\u{0E34}', 6), Some(4));
+        assert_eq!(adv("SimSun", false, '\u{0E34}', 255), Some(152));
+        assert_eq!(adv("SimSun", true, '\u{0485}', 12), Some(0));
+        assert_eq!(adv("Verdana", true, '\u{0485}', 12), Some(0));
+        assert_eq!(adv("MS PMincho", true, '\u{302A}', 12), Some(0));
     }
 
     #[test]
