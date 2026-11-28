@@ -92,6 +92,16 @@ fn jhenghei_bold_plus(c: char) -> bool {
         .is_some_and(|b| b & (1 << (i & 7)) != 0)
 }
 
+/// Big5 (code page 950) membership of U+4E00..U+9FA5, one bit each (LSB first).
+static BIG5_IDEOGRAPHS: &[u8] = include_bytes!("windows_big5_ideographs.bin");
+
+fn big5_ideograph(cp: u32) -> bool {
+    let i = (cp - 0x4E00) as usize;
+    BIG5_IDEOGRAPHS
+        .get(i >> 3)
+        .is_some_and(|b| b & (1 << (i & 7)) != 0)
+}
+
 /// The family whose Thai glyphs stand in for fonts lacking them.
 const THAI_FALLBACK: &str = "leelawadee ui";
 /// The family whose Greek and Cyrillic glyphs stand in for fonts lacking them
@@ -632,6 +642,16 @@ impl Table {
             {
                 return Some(ppem + 1);
             }
+            if family == "mingliu"
+                && let cp @ 0x4E00..=0x9FA5 = u32::from(c)
+                && !big5_ideograph(cp)
+            {
+                // MingLiU's own unified ideographs outside Big5 stay 1 em at
+                // odd sizes too (the font's odd-size extra pixel is only for
+                // Big5, Extension A and U+9FA6 on; survey11a3, 260,000 of
+                // 260,000 characters, every style, 6–255 px).
+                return Some(ppem + u32::from(bold));
+            }
             if let Some(w) = face.uniform(c, ppem, bold && !face.bold) {
                 return Some(w);
             }
@@ -1005,12 +1025,37 @@ mod tests {
         // survey13: U+4E2A (个, GBK, not Big5) is 1 em + 1 in bold, U+6F22 (漢,
         // Big5) and U+3A90 (in neither) stay 1 em; regular is 1 em throughout.
         for ppem in [7, 12, 50, 255] {
-            assert_eq!(adv("Microsoft JhengHei", true, '\u{4E2A}', ppem), Some(ppem + 1));
-            assert_eq!(adv("Microsoft JhengHei UI", true, '\u{4EEC}', ppem), Some(ppem + 1));
+            assert_eq!(
+                adv("Microsoft JhengHei", true, '\u{4E2A}', ppem),
+                Some(ppem + 1)
+            );
+            assert_eq!(
+                adv("Microsoft JhengHei UI", true, '\u{4EEC}', ppem),
+                Some(ppem + 1)
+            );
             assert_eq!(adv("Microsoft JhengHei", true, '漢', ppem), Some(ppem));
-            assert_eq!(adv("Microsoft JhengHei", true, '\u{3A90}', ppem), Some(ppem));
-            assert_eq!(adv("Microsoft JhengHei", false, '\u{4E2A}', ppem), Some(ppem));
+            assert_eq!(
+                adv("Microsoft JhengHei", true, '\u{3A90}', ppem),
+                Some(ppem)
+            );
+            assert_eq!(
+                adv("Microsoft JhengHei", false, '\u{4E2A}', ppem),
+                Some(ppem)
+            );
         }
+    }
+
+    #[test]
+    fn mingliu_non_big5_ideographs_skip_the_odd_size_pixel() {
+        // survey11a3: U+5E98 (not Big5) is 1 em at odd sizes, 漢 (Big5), U+3400
+        // (Extension A) and U+9FCB are a pixel wider; bold adds GDI's pixel.
+        for ppem in [7, 51, 255] {
+            assert_eq!(adv("MingLiU", false, '\u{5E98}', ppem), Some(ppem));
+            assert_eq!(adv("MingLiU", true, '\u{5E98}', ppem), Some(ppem + 1));
+            assert_eq!(adv("MingLiU", false, '漢', ppem), Some(ppem + 1));
+            assert_eq!(adv("MingLiU", false, '\u{9FCB}', ppem), Some(ppem + 1));
+        }
+        assert_eq!(adv("MingLiU", false, '\u{5E98}', 8), Some(8));
     }
 
     #[test]
