@@ -74,6 +74,24 @@ const KANA_FROM_PGOTHIC: &[&str] = &[
     "mingliu_hkscs",
     "dfkai-sb",
 ];
+/// Microsoft JhengHei (and its UI face) in bold: the font's own ideographs
+/// outside Big5 (code page 950) but inside GBK (code page 936) are a pixel
+/// wider than 1 em at every size, the rest stay 1 em (survey11a2 + survey13:
+/// all 7,853 such glyphs of msjhbd.ttc and 1,000 others, bold and bold italic,
+/// 10 sizes, 0 exceptions). Bitmap over U+3400..U+9FFF then U+F900..U+FAFF.
+static JHENGHEI_BOLD_PLUS: &[u8] = include_bytes!("windows_jhenghei_bold_plus.bin");
+
+fn jhenghei_bold_plus(c: char) -> bool {
+    let i = match u32::from(c) {
+        cp @ 0x3400..=0x9FFF => cp - 0x3400,
+        cp @ 0xF900..=0xFAFF => cp - 0xF900 + (0xA000 - 0x3400),
+        _ => return false,
+    } as usize;
+    JHENGHEI_BOLD_PLUS
+        .get(i >> 3)
+        .is_some_and(|b| b & (1 << (i & 7)) != 0)
+}
+
 /// The family whose Thai glyphs stand in for fonts lacking them.
 const THAI_FALLBACK: &str = "leelawadee ui";
 /// The family whose Greek and Cyrillic glyphs stand in for fonts lacking them
@@ -608,6 +626,12 @@ impl Table {
             {
                 return Some(advance + u32::from(synthetic_bold));
             }
+            if bold
+                && matches!(family, "microsoft jhenghei" | "microsoft jhenghei ui")
+                && jhenghei_bold_plus(c)
+            {
+                return Some(ppem + 1);
+            }
             if let Some(w) = face.uniform(c, ppem, bold && !face.bold) {
                 return Some(w);
             }
@@ -974,6 +998,19 @@ mod tests {
         assert_eq!(adv("MS Gothic", false, 'あ', 257), Some(258));
         assert_eq!(adv("MS Gothic", false, 'あ', 1000), Some(1000));
         assert_eq!(adv("SimSun", false, '漢', 257), Some(257));
+    }
+
+    #[test]
+    fn jhenghei_bold_gbk_only_ideographs_are_a_pixel_wider() {
+        // survey13: U+4E2A (个, GBK, not Big5) is 1 em + 1 in bold, U+6F22 (漢,
+        // Big5) and U+3A90 (in neither) stay 1 em; regular is 1 em throughout.
+        for ppem in [7, 12, 50, 255] {
+            assert_eq!(adv("Microsoft JhengHei", true, '\u{4E2A}', ppem), Some(ppem + 1));
+            assert_eq!(adv("Microsoft JhengHei UI", true, '\u{4EEC}', ppem), Some(ppem + 1));
+            assert_eq!(adv("Microsoft JhengHei", true, '漢', ppem), Some(ppem));
+            assert_eq!(adv("Microsoft JhengHei", true, '\u{3A90}', ppem), Some(ppem));
+            assert_eq!(adv("Microsoft JhengHei", false, '\u{4E2A}', ppem), Some(ppem));
+        }
     }
 
     #[test]
