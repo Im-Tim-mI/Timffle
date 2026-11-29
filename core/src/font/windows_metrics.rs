@@ -102,6 +102,58 @@ fn big5_ideograph(cp: u32) -> bool {
         .is_some_and(|b| b & (1 << (i & 7)) != 0)
 }
 
+/// DFKai-SB's (kaiu.ttf) ideographs, one bit each over U+3400..U+9FFF then
+/// U+F900..U+FAFF: the Windows font fallback of the Latin fonts without a
+/// font-link entry ([`NOTDEF_FAMILIES`]) covers exactly these.
+static KAIU_IDEOGRAPHS: &[u8] = include_bytes!("windows_kaiu_ideographs.bin");
+
+fn ideograph_bit(bits: &[u8], c: char) -> Option<bool> {
+    let i = match u32::from(c) {
+        cp @ 0x3400..=0x9FFF => cp - 0x3400,
+        cp @ 0xF900..=0xFAFF => cp - 0xF900 + (0xA000 - 0x3400),
+        _ => return None,
+    } as usize;
+    Some(bits.get(i >> 3).is_some_and(|b| b & (1 << (i & 7)) != 0))
+}
+
+/// Latin fonts without a Windows font-link entry, and which weight's glyph 0
+/// (the missing-glyph box) entry of `windows_notdef_widths.bin` they use for
+/// regular and bold text. An ideograph outside [`KAIU_IDEOGRAPHS`] is drawn
+/// as the font's own missing-glyph box (survey11a4/a5: Arial, Arial Black,
+/// Verdana, Times New Roman, Courier New and Georgia, regular and italic,
+/// 6–255 px, 600,000 of 600,000 characters; italic uses the upright box).
+const NOTDEF_FAMILIES: &[(&str, usize, usize)] = &[
+    ("arial", 0, 1),
+    ("arial black", 2, 2),
+    ("verdana", 3, 4),
+    ("times new roman", 5, 6),
+    ("courier new", 7, 8),
+    ("georgia", 9, 10),
+];
+/// The entry of `windows_notdef_widths.bin` holding the width Flash gives
+/// DFKai-SB's missing ideographs (Extension A, U+9FA6 on): one width per size
+/// for every such character, a pixel more in bold (survey11a4, 0 exceptions).
+const DFKAI_MISSING_ENTRY: usize = 11;
+/// Per entry: units per em, glyph advance (u16 LE; sizes above 255 px scale
+/// it linearly), then the widths at 6..=255 px (250 × u16 LE).
+static NOTDEF_WIDTHS: &[u8] = include_bytes!("windows_notdef_widths.bin");
+
+fn notdef_width(entry: usize, ppem: u32) -> Option<u32> {
+    let base = entry * 504;
+    let word = |i: usize| {
+        NOTDEF_WIDTHS
+            .get(base + i * 2..base + i * 2 + 2)
+            .map(|b| u32::from(u16::from_le_bytes([b[0], b[1]])))
+    };
+    match ppem {
+        6..=255 => word(2 + (ppem - 6) as usize),
+        _ => {
+            let (upm, advance) = (word(0)?, word(1)?);
+            Some((advance * ppem * 2 + upm) / (2 * upm))
+        }
+    }
+}
+
 /// The family whose Thai glyphs stand in for fonts lacking them.
 const THAI_FALLBACK: &str = "leelawadee ui";
 /// The family whose Greek and Cyrillic glyphs stand in for fonts lacking them
@@ -642,12 +694,24 @@ impl Table {
             {
                 return Some(ppem + 1);
             }
-            if family == "mingliu"
+            if let Some(&(_, regular, bold_entry)) =
+                NOTDEF_FAMILIES.iter().find(|(f, _, _)| *f == family)
+                && ideograph_bit(KAIU_IDEOGRAPHS, c) == Some(false)
+            {
+                return notdef_width(if bold { bold_entry } else { regular }, ppem);
+            }
+            if family == "dfkai-sb"
+                && !(0xF900..=0xFAFF).contains(&u32::from(c))
+                && ideograph_bit(KAIU_IDEOGRAPHS, c) == Some(false)
+            {
+                return notdef_width(DFKAI_MISSING_ENTRY, ppem).map(|w| w + u32::from(bold));
+            }
+            if matches!(family, "mingliu" | "dfkai-sb")
                 && let cp @ 0x4E00..=0x9FA5 = u32::from(c)
                 && !big5_ideograph(cp)
             {
-                // MingLiU's own unified ideographs outside Big5 stay 1 em at
-                // odd sizes too (the font's odd-size extra pixel is only for
+                // MingLiU's (and DFKai-SB's, survey11a4) own unified
+                // ideographs outside Big5 stay 1 em at odd sizes too (the font's odd-size extra pixel is only for
                 // Big5, Extension A and U+9FA6 on; survey11a3, 260,000 of
                 // 260,000 characters, every style, 6–255 px).
                 return Some(ppem + u32::from(bold));
@@ -1074,6 +1138,20 @@ mod tests {
             assert_eq!(adv("MingLiU", false, '\u{9FCB}', ppem), Some(ppem + 1));
         }
         assert_eq!(adv("MingLiU", false, '\u{5E98}', 8), Some(8));
+    }
+
+    #[test]
+    fn ideographs_outside_the_fallback_font_are_missing_glyph_boxes() {
+        // survey11a4/a5: Latin fonts without a font link draw ideographs
+        // DFKai-SB lacks as their own glyph 0, in bold too; DFKai-SB's own
+        // missing ideographs share one width per size.
+        assert_eq!(adv("Arial", false, '\u{9FB8}', 12), Some(9));
+        assert_eq!(adv("Arial", true, '\u{9FB8}', 255), Some(191));
+        assert_eq!(adv("Times New Roman", true, '\u{9FA6}', 99), Some(77));
+        assert_eq!(adv("Courier New", false, '\u{9FD1}', 13), Some(8));
+        assert_eq!(adv("Arial", false, '漢', 12), Some(12));
+        assert_eq!(adv("DFKai-SB", false, '\u{9FCA}', 7), Some(6));
+        assert_eq!(adv("DFKai-SB", true, '\u{9FCA}', 255), Some(226));
     }
 
     #[test]
