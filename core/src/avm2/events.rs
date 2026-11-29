@@ -558,11 +558,14 @@ pub fn broadcast_event<'gc>(
 /// 11 and the `timffle_unload_and_stop_owner` test):
 ///
 /// - Stage listeners: removed when the child's *code* called
-///   `addEventListener`, whichever SWF the handler function comes from.
+///   `addEventListener`, whichever SWF the handler function comes from. When
+///   both SWFs add the same function, the first registration counts (the
+///   second one is a duplicate), as in Flash (`timffle_unload_and_stop_kinds`).
 /// - enterFrame / exitFrame / frameConstructed listeners: removed from every
 ///   display object the child's code *constructed* (the code that ran `new`,
 ///   whichever SWF defines the class; symbol instances count as their own
-///   SWF's), again whoever the handler is; `Shape` and `Bitmap` keep theirs.
+///   SWF's), again whoever the handler is; `Shape`, `Bitmap` and `TextLine`
+///   keep theirs, `Video` does not.
 ///   Listeners on objects the parent constructed stay even when the handler
 ///   is the child's code (that is what a TweenLite ticker or a view class
 ///   living in an unloaded module relies on). `render` is left alone.
@@ -588,15 +591,17 @@ pub fn remove_listeners_of_movie<'gc>(context: &mut UpdateContext<'gc>, movie: S
             continue;
         };
         let owner = match display_object {
-            // Leaf display objects keep their listeners. Measured for `Shape`
-            // (Graphic) and `Bitmap`; `MorphShape`, static `Text` and `Video`
-            // are assumed to behave the same, `TextField` (EditText) was
-            // measured to lose its listeners and falls through below.
+            // These keep their listeners. Measured on Flash Player 32 for
+            // `Shape` (Graphic), `Bitmap` and `TextLine`
+            // (`timffle_unload_and_stop_kinds`); `MorphShape` and static
+            // `Text` only exist as timeline symbols and are assumed to behave
+            // like `Shape`. `TextField` (EditText) and `Video` were measured
+            // to lose their listeners and fall through below.
             DisplayObject::Graphic(_)
             | DisplayObject::Bitmap(_)
+            | DisplayObject::TextLine(_)
             | DisplayObject::MorphShape(_)
-            | DisplayObject::Text(_)
-            | DisplayObject::Video(_) => continue,
+            | DisplayObject::Text(_) => continue,
             // A Loader's own movie is a placeholder; who constructed it counts.
             DisplayObject::LoaderDisplay(loader) => loader.constructed_by(),
             // Script-constructed objects carry the constructing SWF, symbol

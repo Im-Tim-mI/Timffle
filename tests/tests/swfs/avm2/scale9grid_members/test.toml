@@ -1,3 +1,6 @@
+# Timffle: DisplayObject.scale9Grid getter/setter rules and whether a
+# rejected grid slices; the expected output was traced on Flash Player 32.
+# Needs a renderer (BitmapData.draw): run with --features imgtests.
 num_ticks = 1
 
 [[compilers]]
@@ -6,3 +9,6 @@ target = "test.swf"
 class = "Test"
 scripts = ["Test.as"]
 swf_version = 32
+
+[player_options]
+with_renderer = { optional = false, quality = "high" }

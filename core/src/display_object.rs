@@ -1627,7 +1627,7 @@ fn scaling_grid_axis(
 /// The nine regions of `this`'s scaling grid for its current scale, or `None`
 /// when the grid does not apply (no grid, not scaled, rotated/skewed or 3D).
 fn scaling_grid_regions<'gc>(this: DisplayObject<'gc>) -> Option<Vec<ScalingGridRegion>> {
-    let grid = this.scaling_grid();
+    let grid = this.applied_scaling_grid();
     if !grid.is_valid() {
         return None;
     }
@@ -1693,7 +1693,7 @@ fn child_follows_scaling_grid<'gc>(child: DisplayObject<'gc>) -> bool {
     ) {
         return false;
     }
-    if child.scaling_grid().is_valid() {
+    if child.applied_scaling_grid().is_valid() {
         return false;
     }
     let base = child.base();
@@ -2998,6 +2998,32 @@ pub trait TDisplayObject<'gc>:
     #[no_dynamic]
     fn set_scaling_grid(self, rect: Rectangle<Twips>) {
         self.base().scaling_grid.set(rect);
+        self.base()
+            .set_flag(DisplayObjectFlags::SCALING_GRID_REJECTED, false);
+    }
+
+    /// Timffle: stores a grid the AVM2 `scale9Grid` setter rejected. The
+    /// getter reports it, rendering ignores it (Flash Player 32).
+    #[no_dynamic]
+    fn set_rejected_scaling_grid(self, rect: Rectangle<Twips>) {
+        self.base().scaling_grid.set(rect);
+        self.base()
+            .set_flag(DisplayObjectFlags::SCALING_GRID_REJECTED, true);
+    }
+
+    /// Timffle: the grid rendering slices with: none when the stored one was
+    /// rejected by the setter.
+    #[no_dynamic]
+    fn applied_scaling_grid(self) -> Rectangle<Twips> {
+        let grid = self.scaling_grid();
+        if self
+            .base()
+            .contains_flag(DisplayObjectFlags::SCALING_GRID_REJECTED)
+        {
+            Rectangle::default()
+        } else {
+            grid
+        }
     }
 
     #[no_dynamic]
@@ -3991,6 +4017,11 @@ bitflags! {
         /// Whether an object below this one may have a 3D matrix (see `DisplayObjectBase::has_3d_descendant`).
         /// While clear, the geometry of this object takes the plain 2D path.
         const HAS_3D_DESCENDANT        = 1 << 17;
+
+        /// Timffle: the AVM2 `scale9Grid` setter rejected the stored grid
+        /// (ArgumentError #2004). Flash keeps the rejected rectangle for the
+        /// getter but does not slice with it.
+        const SCALING_GRID_REJECTED    = 1 << 18;
     }
 }
 

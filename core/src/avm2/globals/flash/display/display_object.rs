@@ -133,13 +133,27 @@ pub fn get_scale9grid<'gc>(
 
     // Timffle: real 9-slice rendering lives in display_object.rs
     // (`render_self_with_scaling_grid`), so this is no longer a stub.
+    // Flash Player 32 reports x, y, width and height each truncated toward
+    // zero to whole pixels (10.5 -> 10, -20.5 -> -20, 25.6 -> 25, a negative
+    // height of -0.75 -> 0), also for a grid the setter rejected
+    // (`scale9grid_members`).
     if let Some(dobj) = this.as_display_object() {
         let rect = dobj.scaling_grid();
-        return if rect.is_valid() {
-            new_rectangle(activation, rect)
-        } else {
-            Ok(Value::Null)
-        };
+        if !rect.is_valid() {
+            return Ok(Value::Null);
+        }
+        let whole = |v: f64| v.trunc() + 0.0;
+        let args = &[
+            whole(rect.x_min.to_pixels()).into(),
+            whole(rect.y_min.to_pixels()).into(),
+            whole(rect.width().to_pixels()).into(),
+            whole(rect.height().to_pixels()).into(),
+        ];
+        return activation
+            .avm2()
+            .classes()
+            .rectangle
+            .construct(activation, args);
     }
 
     Ok(Value::Undefined)
@@ -153,31 +167,55 @@ pub fn set_scale9grid<'gc>(
 ) -> Result<Value<'gc>, Error<'gc>> {
     let this = this.as_object().unwrap();
 
-    // Timffle: Flash validates the grid against the object's bounds — a
-    // rectangle that does not lie inside `getBounds(this)` (including one with a
-    // negative size, or any rectangle on an object with no content) throws
-    // ArgumentError #2004 ("Throws: ArgumentError — If you pass an invalid
-    // argument"). `null` clears the grid. The rendering half is in
-    // display_object.rs (`render_self_with_scaling_grid`).
+    // Timffle: the rules Flash Player 32 applies (`scale9grid_members`):
+    // - The grid must lie strictly inside the object's own content: the
+    //   object's own drawing plus, for each direct child, that child's own
+    //   drawing in the child's coordinates (Flash ignores the child's
+    //   position, scale and rotation, and does not look at grandchildren),
+    //   fills only, strokes do not count. Touching an edge is outside.
+    // - Width and height must be above zero.
+    // - Otherwise ArgumentError #2004 is thrown, yet the rectangle is stored:
+    //   the getter reports it, and the object is no longer 9-sliced (an
+    //   earlier valid grid is replaced too).
+    // `null` clears the grid. The rendering half is in display_object.rs
+    // (`render_self_with_scaling_grid`).
     if let Some(dobj) = this.as_display_object() {
-        let rect = match args.try_get_object(0) {
-            None => Rectangle::default(),
-            Some(rect) => {
-                let rect = object_to_rectangle(rect);
-                let bounds = dobj.bounds(BoundsMode::Script);
-                let fits = bounds.is_valid()
-                    && rect.x_max >= rect.x_min
-                    && rect.y_max >= rect.y_min
-                    && rect.x_min >= bounds.x_min
-                    && rect.y_min >= bounds.y_min
-                    && rect.x_max <= bounds.x_max
-                    && rect.y_max <= bounds.y_max;
-                if !fits {
-                    return Err(make_error_2004(activation, Error2004Type::ArgumentError));
-                }
-                rect
-            }
+        let Some(rect) = args.try_get_object(0) else {
+            dobj.set_scaling_grid(Rectangle::default());
+            return Ok(Value::Undefined);
         };
+        // Twips precision (a width of 0.05 is one twip and is accepted), not
+        // the whole pixels `object_to_rectangle` rounds to for scrollRect.
+        let [x, y, width, height] = [
+            rectangle_slots::X,
+            rectangle_slots::Y,
+            rectangle_slots::WIDTH,
+            rectangle_slots::HEIGHT,
+        ]
+        .map(|slot| Twips::from_pixels(rect.get_slot(slot).as_f64()));
+        let rect = Rectangle {
+            x_min: x,
+            y_min: y,
+            x_max: x + width,
+            y_max: y + height,
+        };
+        let mut content = dobj.self_bounds(BoundsMode::ScriptWithoutStrokes);
+        if let Some(container) = dobj.as_container() {
+            for child in container.iter_render_list() {
+                content = content.union(&child.self_bounds(BoundsMode::ScriptWithoutStrokes));
+            }
+        }
+        let fits = content.is_valid()
+            && rect.x_max > rect.x_min
+            && rect.y_max > rect.y_min
+            && rect.x_min > content.x_min
+            && rect.y_min > content.y_min
+            && rect.x_max < content.x_max
+            && rect.y_max < content.y_max;
+        if !fits {
+            dobj.set_rejected_scaling_grid(rect);
+            return Err(make_error_2004(activation, Error2004Type::ArgumentError));
+        }
         dobj.set_scaling_grid(rect);
     }
 

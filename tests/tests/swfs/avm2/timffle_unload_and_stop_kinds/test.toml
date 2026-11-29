@@ -1,0 +1,7 @@
+# Timffle: Loader.unloadAndStop() and listeners on child-constructed Video and
+# TextLine objects, and on the Stage when the parent and the child SWF add the
+# same function. Child.swf (Child.as + ChildApi.as) is loaded into the
+# parent's ApplicationDomain. The expected output was traced on Flash Player 32.
+# Rebuild with asc.jar: Child.swf from `-in ChildApi.as -swf Child,10,10 Child.as`,
+# test.swf from `-swf Parent,100,100 Parent.as`.
+num_ticks = 60

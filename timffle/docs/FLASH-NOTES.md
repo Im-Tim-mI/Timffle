@@ -87,8 +87,9 @@ Adobe 文件只說「移除 enterFrame／frameConstructed／exitFrame／activate
 
 | 項目 | 規則 |
 |---|---|
-| `enterFrame`／`exitFrame`／`frameConstructed` | 只從**被卸載 SWF 的程式碼建構的顯示物件**拆掉——誰執行 `new` 算誰的，類別定義在哪個 SWF、監聽函式是誰的都無關。`Sprite`、`MovieClip`、`TextField`、`SimpleButton`、`Loader` 與 AS 子類別都算；`Shape` 與 `Bitmap` 不拆。父層建構的物件掛了子 SWF 的函式也留著；素材 SWF 的符號實例不管誰載入素材、誰建構實例都不拆。 |
+| `enterFrame`／`exitFrame`／`frameConstructed` | 只從**被卸載 SWF 的程式碼建構的顯示物件**拆掉——誰執行 `new` 算誰的，類別定義在哪個 SWF、監聽函式是誰的都無關。`Sprite`、`MovieClip`、`TextField`、`SimpleButton`、`Loader` 與 AS 子類別都算；`Shape`、`Bitmap` 與 `TextLine` 不拆，`Video` 照拆（2026-11-29 補量，測試 `avm2/timffle_unload_and_stop_kinds`）。父層建構的物件掛了子 SWF 的函式也留著；素材 SWF 的符號實例不管誰載入素材、誰建構實例都不拆。 |
 | Stage 監聽器 | 看**誰呼叫 `addEventListener`**：子 SWF 程式掛上的（連父層的函式）都拆，父層程式掛上的子 SWF 函式留著。 |
+| 同一函式父、子都掛到 Stage | 第二次是重複註冊、不算數，以**第一次掛的 SWF** 為準：父層先掛、子 SWF 再掛同一函式 → 卸載後照跑；子 SWF 先掛、父層再掛 → 拆掉（2026-11-29 實測）。 |
 | 計時器 | 看**誰建 `Timer`、誰呼叫 `setTimeout`／`setInterval`**：子 SWF 建的全停（父層的處理函式也停），父層建的 `Timer` 掛子 SWF 函式照跑。 |
 | 其他 | 非廣播事件（`addedToStage`、`click`…）不動；卸載後子 SWF 程式的新註冊照常；`render` 沒量。 |
 
@@ -101,3 +102,10 @@ Adobe 文件只說「移除 enterFrame／frameConstructed／exitFrame／activate
 順帶一提 Flash 的讀值：`new Matrix(-3, 0, 0, 2)` 回報 `scaleX = 3`、`scaleY = -2`、`rotation = 180`；`new Matrix(-1, 0, 0, -1)` 回報 `scaleX = 1`、`scaleY = 1`、`rotation = 180`；直接設 `scaleX = -1` 則維持 `scaleX = -1`、`rotation = 0`。
 
 AVM1 不同：gnash 的 `misc-ming.all/matrix_test`（SWF 6，`transform.matrix` 設成 `(a=-1, b=0, c=0, d=1)`）在真 Flash 32 回報 `_xscale = 100`、`_yscale = 100`、`_rotation = 180`；`(a=1, b=0, c=0, d=-2)` 回報 `_yscale = 200`、`_rotation = 0`。所以「斜切超過四分之一圈就翻到 scaleY 正負號」只套在 AVM2 內容上。另外寫回讀值後 Flash 矩陣裡的 `b`、`c` 是精確的 0，不是 `sin(π)` 的 `1.2e-16`。
+
+### `scale9Grid` 的讀值與設值（2026-11-29 實測，測試 `avm2/scale9grid_members`，119 行全是 Flash 的輸出）
+
+- **讀值**：x、y、寬、高**各自往 0 截斷**成整數像素：`10.5 → 10`、`-20.5 → -20`、`-0.5 → 0`、寬 `25.6 → 25`（不是四捨五入，也不是用右下角去算）。物件縮放、旋轉不影響讀值。
+- **設值的檢查**：格子必須**嚴格落在內容範圍裡**（碰到任一邊就算出界），寬、高都要大於 0（0.05 px，也就是 1 twip，可以）。內容範圍 = 物件自己畫的**填色**範圍（線條粗細不算）聯集**每個直接子物件自己畫的填色範圍、用子物件自己的座標**：子物件的位置、縮放、旋轉全被忽略，孫物件不算，隱形的子物件照算。所以子物件放在 (200,200) 時格子設在 (5,5) 會過，設在子物件實際所在的 (210,210) 反而被拒；只有子物件、子物件自己又沒畫東西的容器一律被拒。
+- **被拒的格子照樣存起來**：丟 `ArgumentError` #2004，但讀值回報被拒的那個矩形（同樣截斷），而且物件**不再切 9 宮格**（原本有效的格子也被蓋掉）。`null` 清除；`graphics.clear()` 後格子仍保留；Stage 丟 #2071。
+- 設值保留 twips 精度（不像 `scrollRect` 先取整數像素）。

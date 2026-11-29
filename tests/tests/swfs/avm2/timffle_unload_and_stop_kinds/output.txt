@@ -1,0 +1,2 @@
+before: child_bitmap=on child_shape=on child_sprite=on child_textfield=on child_textline=on child_video=on parent_sprite=on parent_textline=on parent_video=on stage_child_only=on stage_child_then_parent=on stage_parent_only=on stage_parent_then_child=on
+after: child_bitmap=on child_shape=on child_sprite=off child_textfield=off child_textline=on child_video=off parent_sprite=on parent_textline=on parent_video=on stage_child_only=off stage_child_then_parent=off stage_parent_only=on stage_parent_then_child=on
