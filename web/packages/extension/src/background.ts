@@ -8,6 +8,7 @@ import { isMessage } from "./messages";
 import { allowCrossDomain, senderOrigin } from "./crossdomain";
 import { applyInstalledDefaults } from "./proxy-settings";
 import { registerSocketBridge } from "./socket-bridge-background";
+import { registerExtraSessions } from "./extra-sessions";
 
 /**
  * Returns whether the plugin polyfill content script is registered and whether
@@ -328,6 +329,7 @@ if (browser?.runtime && !browser.runtime.onMessage.hasListener(onMessage)) {
     browser.runtime.onMessage.addListener(onMessage);
 }
 registerSocketBridge();
+registerExtraSessions();
 
 browser.storage.onChanged.addListener(async (changes, namespace) => {
     if (namespace === "sync" && "ruffleEnable" in changes) {

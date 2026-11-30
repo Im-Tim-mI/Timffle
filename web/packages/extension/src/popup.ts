@@ -9,8 +9,50 @@ import type { Options } from "./common";
 import { bindOptions } from "./common";
 import { bindHelperNotice } from "./popup-helper";
 import { bindSocketSection } from "./popup-socket";
-import { localizePage } from "./i18n";
+import { interfaceLanguage, localizePage } from "./i18n";
 import { buildInfo } from "ruffle-core";
+
+// Timffle: pages built into this extension from outside the repository
+// (build.ts, EXTENSION_EXTRA_DIR) list themselves in dist/extra-pages.json:
+// [{"page": "dist/x.html", "label": {"en": "…", "zh_TW": "…"}, "width", "height"}].
+// Each gets a button here that opens it in its own window for the current tab.
+async function bindExtraPages(): Promise<void> {
+    let pages: { page?: unknown; label?: unknown; width?: unknown; height?: unknown }[];
+    try {
+        const response = await fetch(browser.runtime.getURL("dist/extra-pages.json"));
+        if (!response.ok) {
+            return;
+        }
+        pages = (await response.json()) as typeof pages;
+    } catch {
+        return;
+    }
+    const container = document.getElementById("extra-buttons");
+    if (!container || !Array.isArray(pages)) {
+        return;
+    }
+    const language = browser.i18n.getUILanguage().replace("-", "_");
+    for (const entry of pages) {
+        if (typeof entry.page !== "string" || !/^dist\/[a-z0-9-]+\.html$/u.test(entry.page)) {
+            continue;
+        }
+        const labels = (entry.label ?? {}) as Record<string, string>;
+        const button = document.createElement("button");
+        button.textContent = labels[language] ?? labels[interfaceLanguage()] ?? labels["en"] ?? entry.page;
+        const page = entry.page;
+        const width = typeof entry.width === "number" ? entry.width : 480;
+        const height = typeof entry.height === "number" ? entry.height : 640;
+        button.addEventListener("click", () => {
+            const tab = activeTab?.id;
+            const url = browser.runtime.getURL(page) + (tab !== undefined ? `?tab=${tab}` : "");
+            browser.windows.create({ url, type: "popup", width, height });
+        });
+        container.appendChild(button);
+    }
+    if (container.childElementCount > 0) {
+        container.classList.remove("hidden");
+    }
+}
 
 let activeTab: chrome.tabs.Tab;
 let savedOptions: Options;
@@ -195,6 +237,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     enableBrowserOnOutdatedChromium();
     setPageLanguage();
     localizePage();
+    void bindExtraPages();
     const data = await browser.storage.sync.get({
         responseHeadersUnsupported: false,
     });

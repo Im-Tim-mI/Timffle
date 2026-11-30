@@ -41,6 +41,9 @@ type request struct {
 	// open only. A pointer, so that a present but empty value fails instead of
 	// reading as absent.
 	LanHost *string `json:"lanHost,omitempty"`
+	// Timffle: the frame as received, for commands handled outside this file
+	// (extra.go); never serialized.
+	raw json.RawMessage
 }
 
 type options struct {
@@ -93,6 +96,9 @@ func readFrame(r io.Reader) (request, error) {
 	if err := json.Unmarshal(body, &req); err != nil || req.Type == "" {
 		return request{}, errInvalidFrame
 	}
+	if extraHandles(req.Type) {
+		req.raw = body
+	}
 	return req, nil
 }
 
@@ -109,6 +115,10 @@ type helloReply struct {
 	Type     string `json:"type"`
 	Version  string `json:"version"`
 	Protocol int    `json:"protocol"`
+	// Timffle: what this build can do beyond the socket bridge (extra.go);
+	// absent in the plain build. Extensions that do not know a capability
+	// ignore it, so the protocol number stays.
+	Caps []string `json:"caps,omitempty"`
 }
 
 // dataReply carries the raw bytes; encodeFrame base64-encodes them straight
@@ -250,17 +260,30 @@ func inputLoop(in io.Reader, requests chan<- inputEvent, ended chan<- inputEnd, 
 			finish(inputEnd{})
 			return
 		}
+		extra := extraHandles(req.Type)
 		switch req.Type {
 		case "hello", "open", "send", "ack":
 		default:
-			finish(inputEnd{err: errInvalidFrame, code: "invalid"})
-			return
+			if !extra {
+				finish(inputEnd{err: errInvalidFrame, code: "invalid"})
+				return
+			}
 		}
-		if len(req.Host) > 255 || (req.Type != "open" && (req.Host != "" || req.Port != 0 || req.TimeoutMs != 0 || req.LanHost != nil)) || (req.Type != "send" && req.Data != "") {
+		if len(req.Host) > 255 || (req.Type != "open" && !extra && (req.Host != "" || req.Port != 0 || req.TimeoutMs != 0 || req.LanHost != nil)) || (req.Type != "send" && req.Data != "") {
 			finish(inputEnd{err: errInvalidFrame, code: "invalid"})
 			return
 		}
 		event := inputEvent{req: req}
+		if extra {
+			// Timffle: an extra capability's commands may come at a steady rate
+			// (media frames); its loop drains them, so wait rather than fail.
+			select {
+			case requests <- event:
+				continue
+			case <-stop:
+				return
+			}
+		}
 		if req.Type == "send" {
 			b, ok := decodeSendData(req.Data)
 			if !ok {
@@ -472,7 +495,7 @@ func serve(in io.Reader, out io.Writer, opt options) error {
 					return finish("invalid", errInvalidFrame)
 				}
 				greeted = true
-				if err := emit(helloReply{Type: "hello", Version: version, Protocol: protocolVersion}); err != nil {
+				if err := emit(helloReply{Type: "hello", Version: version, Protocol: protocolVersion, Caps: extraCaps()}); err != nil {
 					if absorbEnd() {
 						return finish(ending.code, ending.err)
 					}
@@ -536,6 +559,13 @@ func serve(in io.Reader, out io.Writer, opt options) error {
 					return finish("unreachable", afterAck)
 				}
 				readNext()
+			default:
+				// Timffle: commands of an extra capability take the session
+				// over after hello, before any socket is opened (extra.go).
+				if !extraHandles(req.Type) || !greeted || opening || conn != nil {
+					return finish("invalid", errInvalidFrame)
+				}
+				return finish(extraServe(ctx, req, requests, ended, emit))
 			}
 		case result := <-connected:
 			opening = false

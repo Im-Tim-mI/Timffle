@@ -22,6 +22,7 @@ import {
     resolveSocketAccess,
 } from "./socket-proxy";
 import { startContentSocketBridge } from "./socket-bridge-content";
+import { EXTRA_PAGE_PORT } from "./extra-sessions";
 
 declare global {
     interface Navigator {
@@ -70,6 +71,88 @@ function injectScriptRaw(src: string) {
  * Inject a script by URL to the main world.
  * @param {string} url - Script URL to inject.
  */
+// Timffle: a script of ours injected into the page world on an extension
+// page's request (extra-sessions.ts), with a relay between it and the
+// background: page → `window.postMessage({timffleExtra: "content", data})`,
+// background → `{timffleExtra: "page", data}`. Top frame only.
+let extraPort: chrome.runtime.Port | null = null;
+function encodeBinaryFields(message: unknown): unknown {
+    if (typeof message !== "object" || message === null) {
+        return message;
+    }
+    const out: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(message as Record<string, unknown>)) {
+        if (value instanceof ArrayBuffer) {
+            const bytes = new Uint8Array(value);
+            let binary = "";
+            for (let i = 0; i < bytes.length; i += 0x8000) {
+                binary += String.fromCharCode.apply(
+                    null,
+                    bytes.subarray(i, i + 0x8000) as unknown as number[],
+                );
+            }
+            out[key] = btoa(binary);
+        } else {
+            out[key] = value;
+        }
+    }
+    return out;
+}
+function handleExtraInject(
+    message: unknown,
+    sendResponse: (response: unknown) => void,
+): boolean {
+    const request = message as { type?: unknown; script?: unknown };
+    if (
+        request?.type !== "extra_inject" ||
+        typeof request.script !== "string" ||
+        !/^[a-z0-9-]{1,40}$/u.test(request.script) ||
+        window !== window.top
+    ) {
+        return false;
+    }
+    const script = request.script;
+    (async () => {
+        if (!extraPort) {
+            const port = browser.runtime.connect({ name: EXTRA_PAGE_PORT });
+            extraPort = port;
+            port.onMessage.addListener((data: unknown) => {
+                window.postMessage({ timffleExtra: "page", data }, "*");
+            });
+            port.onDisconnect.addListener(() => {
+                if (extraPort === port) {
+                    extraPort = null;
+                }
+                window.postMessage(
+                    { timffleExtra: "page", data: { type: "ended" } },
+                    "*",
+                );
+            });
+            window.addEventListener("message", (event) => {
+                if (
+                    event.source !== window ||
+                    event.data?.timffleExtra !== "content" ||
+                    extraPort !== port
+                ) {
+                    return;
+                }
+                try {
+                    // Extension messages are JSON: binary values travel as base64.
+                    port.postMessage(encodeBinaryFields(event.data.data));
+                } catch {
+                    /* Gone. */
+                }
+            });
+        }
+        await injectScriptURL(browser.runtime.getURL(`dist/${script}.js`));
+        sendResponse({ ok: true });
+    })().catch(() => sendResponse({ ok: false }));
+    return true;
+}
+browser.runtime.onMessage.addListener((message, _sender, sendResponse) =>
+    handleExtraInject(message, sendResponse),
+);
+
 function injectScriptURL(url: string): Promise<void> {
     const script = document.createElement("script");
     const promise = new Promise<void>((resolve, reject) => {

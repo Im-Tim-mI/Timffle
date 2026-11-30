@@ -108,7 +108,8 @@ def allowed_asset(name, directory=False):
         return False
     folder, leaf = parts
     if folder == "dist":
-        return bool(re.fullmatch(r"[A-Za-z0-9_-]+[.](js|wasm)", leaf) or leaf in {"4399_rules.json", "LICENSE_APACHE", "LICENSE_MIT", "README.md"})
+        # Bundles, and the pages the build puts next to them (extra pages, see build.ts).
+        return bool(re.fullmatch(r"[A-Za-z0-9_-]+[.](js|wasm|html|css|json)", leaf) or leaf in {"LICENSE_APACHE", "LICENSE_MIT", "README.md"})
     if folder == "css":
         return bool(re.fullmatch(r"[A-Za-z0-9_-]+[.]css", leaf))
     if folder == "fonts":

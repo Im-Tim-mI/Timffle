@@ -34,6 +34,7 @@ VERSION4=0.8.0.26316 timffle/scripts/package-release.sh
 - `package-release.sh` 需要 Go 的授權檔（從 `go env GOROOT` 取得），並把 Ruffle、Timffle、rust-flash-lso 與 Go 的授權檔放進 ZIP 的 `LICENSES/`。
 - **建置路徑不進發行檔**：Rust 的 panic 訊息會把原始碼路徑寫進 wasm，沒處理的話發行 ZIP 會帶著建置機的家目錄與使用者名稱。`build-extension.sh` 預設用 `--remap-path-prefix` 把它們改寫成 `/h`、`/cargo`、`/rustup`、`/src`（`KEEP_BUILD_PATHS=1` 可關閉，只限不會離開這台機器的建置）；`package-release.sh` 在打包前與打包後都用 `timffle/scripts/check-no-build-paths.py` 檢查，發現就拒絕產出，並刪掉剛做好的 ZIP（`SKIP_PATH_CHECK=1` 可略過，同樣只限本機）。要上傳到 GitHub 的發行檔都必須通過這個檢查。
 - 腳本都拒絕覆寫既有輸出；要重來請先刪掉對應的資料夾。
+- **額外頁面**：設定 `EXTENSION_EXTRA_DIR=<資料夾>`，建置會把該資料夾 `extra.json` 描述的進入點一起打包（輸出到 `dist/`）、把它列的靜態檔複製到 `dist/`，並把它的 manifest 片段合併進去。沒有設定時建出來的擴充功能就沒有那些頁面；官方發佈的 ZIP 是帶著額外頁面建的，只從本 repo 建出來的版本會少那些功能。
 
 ### 只建置小幫手
 

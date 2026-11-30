@@ -17,6 +17,9 @@ use web_sys::{AudioContext, AudioContextOptions, AudioScheduledSourceNode};
 pub struct WebAudioBackend {
     mixer: AudioMixer,
     context: AudioContext,
+    /// Timffle: every buffer plays through this node, so the page can tap the
+    /// player's output (`audio_output`) without touching the destination.
+    output: web_sys::GainNode,
     /// The current length of both buffers, in frames (pairs of left/right samples).
     buffer_size: Rc<Cell<u32>>,
     buffers: Vec<Rc<RefCell<Buffer>>>,
@@ -60,9 +63,14 @@ impl WebAudioBackend {
 
         let context = AudioContext::new_with_context_options(&opts).into_js_result()?;
         let sample_rate = context.sample_rate();
+        let output = context.create_gain().into_js_result()?;
+        output
+            .connect_with_audio_node(&context.destination())
+            .into_js_result()?;
 
         let mut audio = Self {
             context,
+            output,
             mixer: AudioMixer::new(2, sample_rate as u32),
             buffer_size: Rc::new(Cell::new(Self::INITIAL_BUFFER_SIZE)),
             buffers: Vec::with_capacity(2),
@@ -85,6 +93,13 @@ impl WebAudioBackend {
     /// Returns the JavaScript AudioContext.
     pub fn audio_context(&self) -> &AudioContext {
         &self.context
+    }
+
+    /// Timffle: the node all of the player's sound passes through, connected
+    /// to the context's destination. Connect it elsewhere too to record or
+    /// encode what the player plays.
+    pub fn audio_output(&self) -> &web_sys::GainNode {
+        &self.output
     }
 }
 
@@ -114,6 +129,7 @@ impl Drop for WebAudioBackend {
 
 struct Buffer {
     context: AudioContext,
+    output: web_sys::GainNode,
     mixer_proxy: AudioMixerProxy,
     buffer_size: Rc<Cell<u32>>,
     audio_buffer: Vec<f32>,
@@ -130,6 +146,7 @@ impl Buffer {
         let sample_rate = audio.context.sample_rate();
         let buffer = Rc::new(RefCell::new(Self {
             context: audio.context.clone(),
+            output: audio.output.clone(),
             mixer_proxy: audio.mixer.proxy(),
             buffer_size: audio.buffer_size.clone(),
             audio_buffer: vec![0.0; 2 * WebAudioBackend::INITIAL_BUFFER_SIZE as usize],
@@ -242,7 +259,7 @@ impl Buffer {
         let audio_node = self.context.create_buffer_source().into_js_result()?;
         audio_node.set_buffer(Some(&self.js_buffer));
         audio_node
-            .connect_with_audio_node(&self.context.destination())
+            .connect_with_audio_node(&self.output)
             .into_js_result()?;
         let scheduled: &AudioScheduledSourceNode = &audio_node;
         scheduled.set_onended(Some(self.on_ended_handler.as_ref().unchecked_ref()));

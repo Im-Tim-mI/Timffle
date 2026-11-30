@@ -146,7 +146,52 @@ function transformManifest(): void {
     );
 }
 
+// Timffle: extra pages built into this extension from a directory outside the
+// repository (`EXTENSION_EXTRA_DIR`, holding an `extra.json`). Their entry
+// points are bundled like the ones below, their static files land in
+// assets/dist/, and their manifest fragment is merged in. A build without the
+// directory simply has none of them.
+interface ExtraPages {
+    entries?: Record<string, string>;
+    static?: string[];
+    manifest?: Record<string, unknown>;
+}
+
+function loadExtraPages(): { dir: string; extra: ExtraPages } | undefined {
+    const dir = process.env["EXTENSION_EXTRA_DIR"];
+    if (!dir) {
+        return undefined;
+    }
+    const descriptor = path.join(dir, "extra.json");
+    if (!fs.existsSync(descriptor)) {
+        throw new Error(`EXTENSION_EXTRA_DIR has no extra.json: ${dir}`);
+    }
+    const extra = json5.parse(fs.readFileSync(descriptor, "utf8")) as ExtraPages;
+    return { dir, extra };
+}
+
+const extraPages = loadExtraPages();
+
 transformManifest();
+
+if (extraPages?.extra.manifest) {
+    const manifestPath = path.join(assetsDir, "manifest.json");
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as Record<string, unknown>;
+    for (const [key, value] of Object.entries(extraPages.extra.manifest)) {
+        const current = manifest[key];
+        if (Array.isArray(current) && Array.isArray(value)) {
+            manifest[key] = [...current, ...value];
+        } else if (
+            current !== null && typeof current === "object" && !Array.isArray(current) &&
+            value !== null && typeof value === "object" && !Array.isArray(value)
+        ) {
+            manifest[key] = { ...current, ...(value as Record<string, unknown>) };
+        } else {
+            manifest[key] = value;
+        }
+    }
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+}
 
 // Copy static files to assets/
 const rootFiles: string[] = fs.readdirSync(__dirname);
@@ -175,6 +220,12 @@ await esbuild.build({
         pluginPolyfill: "./src/plugin-polyfill.ts",
         pluginPolyfillIgnoreOptout: "./src/plugin-polyfill-ignore-optout.ts",
         siteContentScript4399: "./src/4399-content-script.ts",
+        ...Object.fromEntries(
+            Object.entries(extraPages?.extra.entries ?? {}).map(([name, file]) => [
+                name,
+                path.resolve(extraPages!.dir, file),
+            ]),
+        ),
     },
     bundle: true,
     outdir: distDir,
@@ -186,5 +237,10 @@ await esbuild.build({
     target: "es2021",
     plugins: [wasmAssetsPlugin()],
 });
+
+for (const file of extraPages?.extra.static ?? []) {
+    const target = path.join(distDir, path.basename(file));
+    fs.copyFileSync(path.resolve(extraPages!.dir, file), target);
+}
 
 console.log(`ESBuild for ${mode} complete!`);

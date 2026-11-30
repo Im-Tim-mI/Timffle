@@ -147,6 +147,12 @@ export class InnerPlayer {
      */
     static LOADED_DATA = "loadeddata";
 
+    /**
+     * Timffle: fired on the player element after the core drew a new frame
+     * onto the canvas; `detail` is `{width, height}` in device pixels.
+     */
+    static FRAME_RENDERED = "framerendered";
+
     // The element that contains this player
     public element: HTMLElement;
 
@@ -1215,6 +1221,28 @@ export class InnerPlayer {
     }
 
     /**
+     * Timffle: the Web Audio node every sound of this player passes through
+     * (already connected to the destination). Connect it to a recorder or an
+     * encoder to take what the player plays. Null without Web Audio.
+     */
+    get audioNode(): AudioNode | null {
+        return this.instance?.audio_output_node() ?? null;
+    }
+
+    /**
+     * Timffle: feeds input from the page (a virtual pad, a controller app)
+     * into the movie as if it came from the keyboard and mouse.
+     *
+     * @param message An object with an `ev` array of events; see the core's
+     * `inject_input` for the event kinds (`key`, `text`, `at`, `button`,
+     * `wheel`).
+     * @returns Whether any event was applied.
+     */
+    injectInput(message: unknown): boolean {
+        return this.instance ? this.instance.inject_input(message) : false;
+    }
+
+    /**
      * Sets the master volume of the player.
      *
      * The volume should be linear and not adapted for logarithmic hearing.
@@ -1835,6 +1863,18 @@ export class InnerPlayer {
     /**
      * Timffle: called by the core when the focused text field loses the focus.
      */
+    /**
+     * Timffle: called by the core after it drew a frame; a page that encodes
+     * or captures the picture takes the canvas now.
+     */
+    protected onFrameRendered(width: number, height: number): void {
+        this.element.dispatchEvent(
+            new CustomEvent(InnerPlayer.FRAME_RENDERED, {
+                detail: { width, height },
+            }),
+        );
+    }
+
     protected imeNotReady(): void {
         if (!this.imeEnabled) {
             return;

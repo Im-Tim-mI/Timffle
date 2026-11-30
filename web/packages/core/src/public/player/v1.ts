@@ -87,6 +87,31 @@ export interface PlayerV1 {
     get volume(): number;
 
     /**
+     * Timffle: the Web Audio node every sound of this player passes through
+     * (already connected to the destination). Connect it to a recorder or an
+     * encoder to take what the player plays. Null without Web Audio.
+     */
+    get audioNode(): AudioNode | null;
+
+    /**
+     * Timffle: feeds input from the page (a virtual pad, a controller app)
+     * into the movie as if it came from the keyboard and mouse.
+     *
+     * `message` is an object with an `ev` array; each event has `k`:
+     * - `key` `{code, key?, down}` (`KeyboardEvent.code` / `.key`);
+     * - `text` `{text}` (typed text, an input method's result);
+     * - `at` `{x, y}` (the mouse moves to this fraction of the viewport);
+     * - `button` `{button: "left" | "middle" | "right", down}`;
+     * - `wheel` `{dy}` (lines, positive scrolls down).
+     *
+     * The player element also fires a `framerendered` event (detail
+     * `{width, height}`) after each frame it draws.
+     *
+     * @returns Whether any event was applied.
+     */
+    injectInput(message: unknown): boolean;
+
+    /**
      * Sets the master volume of the player.
      *
      * The volume should be linear and not adapted for logarithmic hearing.

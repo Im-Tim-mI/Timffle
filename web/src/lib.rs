@@ -25,7 +25,7 @@ use ruffle_core::context::UpdateContext;
 use ruffle_core::context_menu::ContextMenuCallback;
 use ruffle_core::events::{
     GamepadButton, ImeCursorArea, ImeEvent, ImeNotification, ImePurpose, MouseButton,
-    PlayerNotification, TextControlCode,
+    MouseWheelDelta, PlayerNotification, TextControlCode,
 };
 use ruffle_core::swf::{Rectangle, Twips};
 use ruffle_core::tag_utils::SwfMovieData;
@@ -39,7 +39,11 @@ use std::str::FromStr;
 use std::sync::Once;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::{cell::RefCell, error::Error, num::NonZeroI32};
+use std::{
+    cell::{Cell, RefCell},
+    error::Error,
+    num::NonZeroI32,
+};
 use tracing_subscriber::layer::{Layered, SubscriberExt};
 use tracing_subscriber::registry::Registry;
 use tracing_wasm::{WASMLayer, WASMLayerConfigBuilder};
@@ -164,6 +168,9 @@ struct RuffleInstance {
     fps: fps::FrameStats,
     /// Timffle: wheel notches vs. smooth scrolling (see `ruffle_core::wheel`).
     wheel: RefCell<ruffle_core::wheel::WheelAccumulator>,
+    /// Timffle: where input injected through `inject_input` last put the
+    /// mouse, in viewport (device) pixels.
+    injected_mouse: Cell<(f64, f64)>,
 }
 
 #[wasm_bindgen(raw_module = "./internal/player/inner.js")]
@@ -227,6 +234,11 @@ unsafe extern "C" {
 
     #[wasm_bindgen(method, js_name = "imeNotReady")]
     fn ime_not_ready(this: &JavascriptPlayer);
+
+    // Timffle: the core drew a new frame onto the canvas; the size is the
+    // viewport in device pixels.
+    #[wasm_bindgen(method, js_name = "onFrameRendered")]
+    fn on_frame_rendered(this: &JavascriptPlayer, width: u32, height: u32);
 
     #[wasm_bindgen(method, js_name = "imeSetPurpose")]
     fn ime_set_purpose(this: &JavascriptPlayer, password: bool);
@@ -603,6 +615,132 @@ impl RuffleHandle {
         .unwrap_or_default()
     }
 
+    /// Timffle: the Web Audio node every sound of this player passes through
+    /// (already connected to the destination). `None` without Web Audio.
+    pub fn audio_output_node(&self) -> Option<web_sys::AudioNode> {
+        self.with_core_mut(|core| {
+            <dyn Any>::downcast_ref::<audio::WebAudioBackend>(core.audio())
+                .map(|audio| audio.audio_output().clone().into())
+        })
+        .unwrap_or_default()
+    }
+
+    /// Timffle: feeds input from the page (a virtual pad, a controller app)
+    /// into the movie as if it came from the keyboard and mouse. `message` is
+    /// an object with an `ev` array; each event has `k`:
+    /// - `key` `{code, key?, down}`: `code` as in `KeyboardEvent.code`,
+    ///   `key` as in `KeyboardEvent.key` (derived from `code` when missing);
+    /// - `text` `{text}`: typed text (an input method's result);
+    /// - `at` `{x, y}`: the mouse moves to this fraction of the viewport;
+    /// - `button` `{button: "left"|"middle"|"right", down}`: at the last `at`;
+    /// - `wheel` `{dy}`: lines, positive scrolls down.
+    /// Other kinds are ignored. Returns whether any event was applied.
+    pub fn inject_input(&self, message: JsValue) -> bool {
+        let get = |object: &JsValue, name: &str| {
+            js_sys::Reflect::get(object, &JsValue::from_str(name)).unwrap_or(JsValue::UNDEFINED)
+        };
+        let events = get(&message, "ev");
+        let Some(events) = events.dyn_ref::<js_sys::Array>() else {
+            return false;
+        };
+        let mut taken = false;
+        let _ = self.with_instance(|instance| {
+            let _ = instance.with_core_mut(|core| {
+                let dims = core.viewport_dimensions();
+                for event in events.iter() {
+                    let kind = get(&event, "k").as_string().unwrap_or_default();
+                    let down = get(&event, "down").as_bool().unwrap_or(false);
+                    match kind.as_str() {
+                        "key" => {
+                            let code = get(&event, "code").as_string().unwrap_or_default();
+                            if code.is_empty() {
+                                continue;
+                            }
+                            let key_name = get(&event, "key")
+                                .as_string()
+                                .unwrap_or_else(|| key_name_from_code(&code));
+                            let init = web_sys::KeyboardEventInit::new();
+                            init.set_code(&code);
+                            init.set_key(&key_name);
+                            let Ok(js_event) = KeyboardEvent::new_with_keyboard_event_init_dict(
+                                if down { "keydown" } else { "keyup" },
+                                &init,
+                            ) else {
+                                continue;
+                            };
+                            let key = web_input_to_ruffle_key_descriptor(&js_event);
+                            if down {
+                                core.handle_event(PlayerEvent::KeyDown { key });
+                                if let Some(control_code) =
+                                    web_to_ruffle_text_control(&key_name, &code, false, false)
+                                {
+                                    if control_code != TextControlCode::Paste {
+                                        core.handle_event(PlayerEvent::TextControl {
+                                            code: control_code,
+                                        });
+                                    }
+                                } else if let Some(codepoint) = key.logical_key.character() {
+                                    core.handle_event(PlayerEvent::TextInput { codepoint });
+                                }
+                            } else {
+                                core.handle_event(PlayerEvent::KeyUp { key });
+                            }
+                            taken = true;
+                        }
+                        "text" => {
+                            for codepoint in
+                                get(&event, "text").as_string().unwrap_or_default().chars()
+                            {
+                                core.handle_event(PlayerEvent::TextInput { codepoint });
+                                taken = true;
+                            }
+                        }
+                        "at" => {
+                            let fraction = |name: &str| {
+                                get(&event, name).as_f64().unwrap_or(0.0).clamp(0.0, 1.0)
+                            };
+                            let x = fraction("x") * f64::from(dims.width);
+                            let y = fraction("y") * f64::from(dims.height);
+                            instance.injected_mouse.set((x, y));
+                            core.handle_event(PlayerEvent::MouseMove { x, y });
+                            taken = true;
+                        }
+                        "button" => {
+                            let (x, y) = instance.injected_mouse.get();
+                            let button = match get(&event, "button").as_string().as_deref() {
+                                Some("right") => MouseButton::Right,
+                                Some("middle") => MouseButton::Middle,
+                                _ => MouseButton::Left,
+                            };
+                            if down {
+                                core.handle_event(PlayerEvent::MouseDown {
+                                    x,
+                                    y,
+                                    button,
+                                    index: None,
+                                });
+                            } else {
+                                core.handle_event(PlayerEvent::MouseUp { x, y, button });
+                            }
+                            taken = true;
+                        }
+                        "wheel" => {
+                            let dy = get(&event, "dy").as_f64().unwrap_or(0.0);
+                            if dy != 0.0 && dy.is_finite() {
+                                core.handle_event(PlayerEvent::MouseWheel {
+                                    delta: MouseWheelDelta::Lines(-dy),
+                                });
+                                taken = true;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            });
+        });
+        taken
+    }
+
     /// Returns whether the `simd128` target feature was enabled at build time.
     /// This is intended to discriminate between the two WebAssembly module
     /// versions, one of which uses WebAssembly extensions, and the other one
@@ -652,6 +790,7 @@ impl RuffleHandle {
             render_pending: false,
             fps: fps::FrameStats::new(),
             wheel: RefCell::new(ruffle_core::wheel::WheelAccumulator::new()),
+            injected_mouse: Cell::new((0.0, 0.0)),
             mouse_move_callback: None,
             mouse_enter_callback: None,
             mouse_leave_callback: None,
@@ -1320,9 +1459,11 @@ impl RuffleHandle {
         let mut render_pending = false;
         let mut ime_notifications = Vec::new();
         let mut ime_js_player = None;
+        let mut frame_js_player = None;
         let _ = self.with_instance_mut(|instance| {
             background = instance.background_tick_mode;
             render_pending = instance.render_pending;
+            frame_js_player = Some(instance.js_player.clone());
 
             // Timffle: collect IME notifications the core sent since the last tick.
             while let Ok(PlayerNotification::ImeNotification(notification)) =
@@ -1527,6 +1668,12 @@ impl RuffleHandle {
             } else if wants_render {
                 core.render();
                 render_pending = false;
+                // Timffle: tell the page a new frame is on the canvas (a page
+                // that encodes or captures the picture takes it now).
+                if let Some(js_player) = &frame_js_player {
+                    let dims = core.viewport_dimensions();
+                    js_player.on_frame_rendered(dims.width, dims.height);
+                }
             }
         });
         let renders_total = self.with_core(|core| core.render_count()).unwrap_or(0);
@@ -1633,6 +1780,18 @@ pub enum RuffleInstanceError {
 /// Chrome/Safari report IME-consumed keys with `keyCode` 229 (and `key`
 /// "Process" on most platforms); the first key of a composition arrives
 /// before `compositionstart`, so `isComposing` alone is not enough.
+/// Timffle: `KeyboardEvent.key` for a `KeyboardEvent.code` when the sender
+/// of injected input gave none (letters lower case, the digit row as digits,
+/// Space as a space, everything else as its own name).
+fn key_name_from_code(code: &str) -> String {
+    match code {
+        "Space" => " ".into(),
+        _ if code.len() == 4 && code.starts_with("Key") => code[3..].to_ascii_lowercase(),
+        _ if code.len() == 6 && code.starts_with("Digit") => code[5..].into(),
+        _ => code.into(),
+    }
+}
+
 fn is_ime_key(event: &KeyboardEvent) -> bool {
     IME_COMPOSITION.load(Ordering::Relaxed)
         && (event.is_composing() || event.key_code() == 229 || event.key() == "Process")

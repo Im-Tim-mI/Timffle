@@ -2,6 +2,20 @@
 
 版本號 `0.8.0.N`：前三段是基底 Ruffle 的版本（0.8.0），最後一段 `N` 是流水號（沿用前身專案的編號）。擴充功能與小幫手分開記版本：小幫手目前是 **1.4.1（protocol 2）**，只有在下面明確寫「小幫手有更新」時才需要重跑安裝程式。日期為 UTC。0.8.0.26295 以前是前身專案的紀錄。
 
+## 0.8.0.26372 — 2026-11-30（網頁播放器的三個通用介面：畫面繪製事件、注入輸入、聲音輸出節點）
+
+小幫手仍是 **1.4.1**。
+
+- **給頁面上其他功能用的播放器介面**（虛擬手把、錄影、外接控制器這類在播放器外面做的東西都用得到），全部在 `web/` 的播放器元素上，不改核心邏輯：
+  - `framerendered` 事件：核心每把新的一格畫到畫布上就在播放器元素發一次，`detail` 是畫布的裝置像素尺寸。只在真的有新畫面時發（背景分頁不發）。
+  - `injectInput(message)`：把頁面送來的輸入當成鍵盤滑鼠事件餵給影片。`message.ev` 是事件陣列：`key`（`KeyboardEvent.code`，`key` 選填，沒給就由 `code` 推出字元，所以 `charCode` 正確）、`text`（整段文字，輸入法用）、`at`（畫布比例座標，游標移到那裡）、`button`（左／中／右鍵，在最後一次 `at` 的位置）、`wheel`（行數）。不認得的事件忽略；回傳是否有事件被套用。按鍵走和真實鍵盤相同的路徑（含文字控制碼與文字輸入）。
+  - `audioNode`：Web Audio 的輸出節點，播放器所有聲音都經過它再到喇叭；頁面可以把它再接到錄音或編碼器，不需要麥克風權限。沒有 Web Audio 時是 `null`。
+- **建置：額外頁面**。`web/packages/extension/build.ts` 接受 `EXTENSION_EXTRA_DIR`（放著 `extra.json` 的資料夾）：裡面的進入點一起打包、靜態檔放到 `dist/`、manifest 片段合併；打包腳本的資產白名單多接受 `dist/*.html`、`dist/*.css`。沒設定時建出來的擴充功能就沒有那些頁面（`timffle/docs/BUILD.md`）。
+- **小幫手與彈出視窗的通用掛鉤**：小幫手的 `hello` 回覆可帶 `caps`，帶能力的建置把以能力為名的指令交給 `extra.go`（本 repo 只有空實作 `extra_stub.go`，一般建置照舊回 `invalid`；protocol 仍是 2，不必重裝）；彈出視窗讀 `dist/extra-pages.json`（有才顯示）為額外頁面各加一顆按鈕，在獨立視窗開啟；打包白名單接受 `dist/*.json`。
+- **建置：附加工作階段中樞**（`web/packages/extension/src/extra-sessions.ts`）：擴充功能自己的頁面可以為一個分頁開一段工作階段，背景服務把「擴充功能頁面 ⇄ 小幫手」與「分頁網頁 ⇄ 小幫手」的訊息原樣轉送（網頁訊息裡的二進位資料轉成 base64 給小幫手；小幫手標 `to: "page"` 的訊息送到網頁），並依要求把 `dist/` 裡的一支腳本注入網頁。中樞本身不解讀訊息，只有擴充功能自己的頂層頁面能開啟。
+- **實作**：`web/src/lib.rs`（`on_frame_rendered` 回呼、`inject_input`、`audio_output_node`）、`web/src/audio.rs`（所有緩衝經過一個 `GainNode` 再到 destination）、`web/packages/core` 的 `inner.tsx`／`ruffle-player-element.tsx`／`impl_v1.ts`／`v1.ts`。
+- **驗證**：無頭 Chrome 載入擴充功能與探針 SWF：`framerendered` 每格一次（12 fps 的影片 2 秒 24 次，尺寸 400×300）；`at(0.25, 0.5)` 在 SWF 裡是 (100, 150)；左鍵按放、方向鍵（keyCode 37）、沒給 `key` 的 `KeyA`（charCode 97）、滾輪（Flash `delta` −3）、`text` 輸入到文字欄位（含中文）、Backspace 都正確；`audioNode` 是 `GainNode` 且 context 在 running。擴充功能單元測試與型別檢查在建置中通過。
+
 ## 0.8.0.26371 — 2026-11-29（`scale9Grid` 讀值與設值照真 Flash；`unloadAndStop` 的 `Video`／`TextLine` 與重複 Stage 監聽器實測）
 
 小幫手仍是 **1.4.1**。

@@ -52,6 +52,14 @@ export class PlayerV1Impl implements PlayerV1 {
         return this.#inner.volume;
     }
 
+    get audioNode(): AudioNode | null {
+        return this.#inner.audioNode;
+    }
+
+    injectInput(message: unknown): boolean {
+        return this.#inner.injectInput(message);
+    }
+
     set volume(value: number) {
         this.#inner.volume = value;
     }
