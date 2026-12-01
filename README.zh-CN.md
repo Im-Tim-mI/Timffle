@@ -243,7 +243,7 @@ Chrome 扩展程序（Manifest V3）
 - **没有 Socket 策略文件（policy file）**：真正的 Flash 在每次 Socket 连接前，都会向目的地服务器索取 Socket 策略文件。Timffle（和 Ruffle 一样）不会，所以**游戏服务器没有否决权**：「一律允许」清单与你对第一次询问的回答，是唯一的把关。这就是为什么只该允许你信任的在线游戏。
 - **ActionScript 2 的 `XMLSocket`** 与 `flash.net.Socket` 走同一条 Socket 路径，但只测试过 `flash.net.Socket`。
 - **平台**：Windows、macOS、Ubuntu 已由作者实机测试（2026-10-26）；自动化测试只在 Linux 的 Chrome（无头模式）与 Wine 上跑。助手**未签名**：Windows 会出现 SmartScreen 警告，macOS 第一次要到「系统设置」→「隐私与安全性」允许。没有在 Firefox 与 Safari 上试过。
-- **品牌**：只有网页版（扩展程序、网页 Demo、播放器画面）改成 Timffle；桌面版、Safari 扩展程序、npm 包的文字与标识符仍是上游 Ruffle 的，**不要以 Timffle 名义分发它们的构建**（见 [`timffle/docs/BRANDING.md`](timffle/docs/BRANDING.md)）。
+- **品牌**：只有网页版（扩展程序、网页 Demo、播放器画面）改成 Timffle；桌面版、Safari 扩展程序、npm 包的文字与标识符仍是上游 Ruffle 的，**不要以 Timffle 名义分发它们的构建**（见 [`timffle/docs/BRANDING.md`](timffle/docs/BRANDING.md)）。本库的 `desktop/` 目录只跟随上游；Timffle 自己的桌面版另行开发与发行，不属于这个开源库。
 - **WebGPU**：WebGPU 路径在 Mac mini M2（真 GPU）与无头 Chrome 验证过，没有 WebGPU 的机器退回 WebGL2 也验证过；还没有在有真 GPU 的 Windows 电脑与 Android 实机上完整验证。画面若有异常，可在选项页把渲染器改成 `wgpu-webgl`。
 - **3D**：嵌套的「投影拥有者」与 Flash 不同；Flash 对 3D 图做约 1 像素的双线性滤波，Timffle 边缘较利落；透视只在 wgpu 渲染器实现。`Matrix3D.determinant`／`invert` 与 Flash 差在最后一位有效数字。
 - **命中测试**：Flash 的 `hitTestPoint(x, y, true)` 以整数像素判断，Timffle 用精确坐标；边缘偶有 1～2 格差异。

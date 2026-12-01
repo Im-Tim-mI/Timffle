@@ -243,7 +243,7 @@ Chrome 擴充功能（Manifest V3）
 - **沒有 Socket 政策檔（policy file）**：真正的 Flash 在每次 Socket 連線前，都會向目的地伺服器索取 Socket 政策檔。Timffle（和 Ruffle 一樣）不會，所以**遊戲伺服器沒有否決權**：「一律允許」清單與你對第一次詢問的回答，是唯一的把關。這就是為什麼只該允許你信任的線上遊戲。
 - **ActionScript 2 的 `XMLSocket`** 與 `flash.net.Socket` 走同一條 Socket 路徑，但只測試過 `flash.net.Socket`。
 - **平台**：Windows、macOS、Ubuntu 已由作者實機測試（2026-10-26）；自動化測試只在 Linux 的 Chrome（無頭模式）與 Wine 上跑。小幫手**未簽章**：Windows 會出現 SmartScreen 警告，macOS 第一次要到「系統設定」→「隱私權與安全性」允許。沒有在 Firefox 與 Safari 上試過。
-- **品牌**：只有網頁版（擴充功能、網頁 Demo、播放器畫面）改成 Timffle；桌面版、Safari 擴充功能、npm 套件的文字與識別碼仍是上游 Ruffle 的，**不要以 Timffle 名義散布它們的建置**（見 [`timffle/docs/BRANDING.md`](timffle/docs/BRANDING.md)）。
+- **品牌**：只有網頁版（擴充功能、網頁 Demo、播放器畫面）改成 Timffle；桌面版、Safari 擴充功能、npm 套件的文字與識別碼仍是上游 Ruffle 的，**不要以 Timffle 名義散布它們的建置**（見 [`timffle/docs/BRANDING.md`](timffle/docs/BRANDING.md)）。本庫的 `desktop/` 目錄只跟隨上游；Timffle 自己的桌面版另行開發與發行，不屬於這個開源庫。
 - **WebGPU**：WebGPU 路徑在 Mac mini M2（真 GPU）與無頭 Chrome 驗證過，沒有 WebGPU 的機器退回 WebGL2 也驗證過；還沒有在有真 GPU 的 Windows 電腦與 Android 實機上完整驗證。畫面若有異常，可在選項頁把渲染器改成 `wgpu-webgl`。
 - **3D**：巢狀的「投影擁有者」與 Flash 不同；Flash 對 3D 圖做約 1 像素的雙線性濾波，Timffle 邊緣較俐落；透視只在 wgpu 渲染器實作。`Matrix3D.determinant`／`invert` 與 Flash 差在最後一位有效數字。
 - **命中測試**：Flash 的 `hitTestPoint(x, y, true)` 以整數像素判斷，Timffle 用精確座標；邊緣偶有 1～2 格差異。
