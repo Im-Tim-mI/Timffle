@@ -2,7 +2,7 @@
 
 版本號 `0.8.0.N`：前三段是基底 Ruffle 的版本（0.8.0），最後一段 `N` 是流水號（沿用前身專案的編號）。擴充功能與小幫手分開記版本：小幫手目前是 **1.4.1（protocol 2）**，只有在下面明確寫「小幫手有更新」時才需要重跑安裝程式。日期為 UTC。0.8.0.26295 以前是前身專案的紀錄。
 
-## 0.8.0.26373 — 未發佈（網頁播放器：隨時畫一格的通用介面）
+## 0.8.0.26373 — 2026-12-01（網頁播放器：隨時畫一格的通用介面；併入 26370–26372）
 
 小幫手仍是 **1.4.1**。
 
@@ -34,6 +34,15 @@
 - **測試**：`avm2/scale9grid_members` 改寫成 119 行的實測（原本的期望值不是 Flash 產生的：拿原測試在真 Flash 跑，第 11 行起就不同，第 12 行丟出未捕捉的錯誤）；新增 `avm2/timffle_unload_and_stop_kinds`（父 SWF 用 `Loader.load` 把子 SWF 載進同一個 ApplicationDomain）。兩個測試的期望值都是真 Flash 的輸出。
 - **驗證**：完整回歸測試 4,697 個中 4,695 個通過；另 2 個（`edittext_caret_empty`、`edittext_caret_multiline`，游標閃爍的圖片測試）只在整套高負載時失敗，單獨重跑 3 次都通過，與本次改動無關。
 - **仍是推論**：`MorphShape` 與靜態文字只會以時間軸符號出現，`unloadAndStop` 是否保留它們的監聽器沒量，比照 `Shape`。
+
+## 0.8.0.26370 — 2026-11-29（字寬表：Windows 回退字型的三條規則，實測 survey11）
+
+小幫手仍是 **1.4.1**。這一版沒有單獨發佈，程式碼隨 0.8.0.26373 一起出去。
+
+- **沒有 font link 的拉丁字型（Arial、Arial Black、Verdana、Times New Roman、Courier New、Georgia）**：Flash 把 DFKai-SB（標楷體）也沒有的漢字畫成該字型自己的缺字方框（glyph 0），寬度照該字型每個字級實測（survey11a4／a5，正體與斜體 6–255 px，0 例外）。DFKai-SB 本身缺的漢字每個字級共用一個實測寬度，非 Big5 的統一漢字在奇數字級維持 1 em（和細明體同一條規則）。
+- **沒有泰文的字型遇到泰文**：取 Leelawadee UI 的字寬；零寬度的回退組合符號在粗體仍是零。
+- **細明體（MingLiU）非 Big5 的統一漢字**：奇數字級維持 1 em，不再四捨五入到偶數。
+- **實作**：`core/src/font/windows_metrics.rs`，新資料檔 `windows_notdef_widths.bin`（6 KB）、`windows_kaiu_ideographs.bin`（3.5 KB）、`windows_big5_ideographs.bin`（2.6 KB）。回歸：survey12／12b／9a／9b／8 逐字比對無差異。
 
 ## 0.8.0.26369 — 2026-11-28（字寬表：2,789 個少見符號實測、255 px 以上奇偶規則、微軟正黑體粗體規則；表縮小到 2.9 MB）
 
