@@ -131,6 +131,10 @@ export class RufflePlayerElement extends HTMLElement implements PlayerElement {
         return this.#inner.injectInput(message);
     }
 
+    renderFrame(): boolean {
+        return this.#inner.renderFrame();
+    }
+
     set volume(value: number) {
         this.#inner.volume = value;
     }

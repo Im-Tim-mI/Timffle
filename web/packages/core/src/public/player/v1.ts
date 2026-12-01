@@ -112,6 +112,18 @@ export interface PlayerV1 {
     injectInput(message: unknown): boolean;
 
     /**
+     * Timffle: draws the newest frame onto the canvas now, also while the
+     * document is hidden (where the player keeps running the movie but does
+     * not draw). A page that captures or encodes the picture calls this and
+     * takes the canvas right after; `framerendered` fires when something was
+     * drawn.
+     *
+     * @returns Whether a frame was drawn (false when nothing changed since
+     * the last drawing).
+     */
+    renderFrame(): boolean;
+
+    /**
      * Sets the master volume of the player.
      *
      * The volume should be linear and not adapted for logarithmic hearing.

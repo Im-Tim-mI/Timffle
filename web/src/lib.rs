@@ -441,6 +441,31 @@ impl RuffleHandle {
         self.tick(timestamp);
     }
 
+    /// Timffle: draws the newest frame onto the canvas now, outside the
+    /// animation loop — also in background tick mode, where the ticks run the
+    /// movie without drawing. A page that captures or encodes the picture
+    /// calls this and takes the canvas right after. Returns whether a frame
+    /// was drawn (false when nothing changed since the last drawing).
+    pub fn render_frame(&self) -> bool {
+        let mut drawn = false;
+        let _ = self.with_instance_mut(|instance| {
+            let pending = instance.render_pending;
+            let js_player = instance.js_player.clone();
+            let _ = instance.with_core_mut(|core| {
+                if core.needs_render() || pending {
+                    core.render();
+                    drawn = true;
+                    let dims = core.viewport_dimensions();
+                    js_player.on_frame_rendered(dims.width, dims.height);
+                }
+            });
+            if drawn {
+                instance.render_pending = false;
+            }
+        });
+        drawn
+    }
+
     pub fn has_focus(&self) -> bool {
         self.with_instance(|instance| instance.has_focus)
             .unwrap_or_default()

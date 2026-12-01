@@ -1243,6 +1243,18 @@ export class InnerPlayer {
     }
 
     /**
+     * Timffle: draws the newest frame onto the canvas now, also while the
+     * document is hidden (where the player runs the movie without drawing),
+     * so a page that captures or encodes the picture can take the canvas
+     * right after. Fires `framerendered` when something was drawn.
+     *
+     * @returns Whether a frame was drawn (false when nothing changed).
+     */
+    renderFrame(): boolean {
+        return this.instance ? this.instance.render_frame() : false;
+    }
+
+    /**
      * Sets the master volume of the player.
      *
      * The volume should be linear and not adapted for logarithmic hearing.

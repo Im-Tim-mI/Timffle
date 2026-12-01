@@ -60,6 +60,10 @@ export class PlayerV1Impl implements PlayerV1 {
         return this.#inner.injectInput(message);
     }
 
+    renderFrame(): boolean {
+        return this.#inner.renderFrame();
+    }
+
     set volume(value: number) {
         this.#inner.volume = value;
     }
