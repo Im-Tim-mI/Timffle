@@ -654,6 +654,12 @@ pub struct Library<'gc> {
     /// The cached list of implementations per default font.
     default_font_cache: FnvHashMap<(DefaultFont, bool, bool), Vec<Font<'gc>>>,
 
+    /// Timffle: device fonts appended after the main implementation of every
+    /// default font, used for characters the main font lacks (glyph fallback).
+    /// Empty unless the frontend sets it (desktop does; the web player renders
+    /// device fonts through canvas, where the browser does the fallback).
+    default_font_fallbacks: Vec<String>,
+
     /// A list of the symbols associated with specific AVM2 constructor
     /// prototypes.
     avm2_class_registry: Avm2ClassRegistry<'gc>,
@@ -669,6 +675,7 @@ impl<'gc> Library<'gc> {
             font_sort_cache: Default::default(),
             default_font_names: Default::default(),
             default_font_cache: Default::default(),
+            default_font_fallbacks: Default::default(),
             avm2_class_registry: Default::default(),
         }
     }
@@ -743,6 +750,26 @@ impl<'gc> Library<'gc> {
                 if let Some(font) = self.device_fonts.find(&query) {
                     result.push(font);
                     break; // TODO: Return multiple fonts when it's needed.
+                }
+            }
+        }
+
+        // Timffle: glyph fallbacks after the main font, e.g. CJK fonts so `_sans`
+        // text in Chinese is not dropped when the main font is Latin-only (Flash
+        // uses the system's font linking for this).
+        if !result.is_empty() {
+            for fallback in self.default_font_fallbacks.clone() {
+                if let Some(font) = self.get_or_load_device_font(
+                    &fallback, is_bold, is_italic, ui, renderer, gc_context,
+                ) {
+                    let d = font.descriptor();
+                    let duplicate = result.iter().any(|f| {
+                        let e = f.descriptor();
+                        e.name() == d.name() && e.bold() == d.bold() && e.italic() == d.italic()
+                    });
+                    if !duplicate {
+                        result.push(font);
+                    }
                 }
             }
         }
@@ -894,6 +921,12 @@ impl<'gc> Library<'gc> {
         self.default_font_cache.clear();
     }
 
+    /// Timffle: see `default_font_fallbacks`.
+    pub fn set_default_font_fallbacks(&mut self, names: Vec<String>) {
+        self.default_font_fallbacks = names;
+        self.default_font_cache.clear();
+    }
+
     pub fn register_device_font(
         &mut self,
         gc_context: &Mutation<'gc>,
@@ -920,16 +953,19 @@ impl<'gc> Library<'gc> {
                 index,
             } => {
                 let descriptor = FontDescriptor::from_parts(&name, is_bold, is_italic);
-                if let Ok(font) =
-                    Font::from_font_file(gc_context, descriptor, data, index, FontType::Device)
-                {
-                    let name = font.descriptor().name().to_owned();
-                    tracing::debug!(
-                        "Loaded new device font \"{name}\" (bold: {is_bold}, italic: {is_italic}) from file"
-                    );
-                    self.device_fonts.register(font);
-                } else {
-                    warn!("Failed to load device font from file");
+                match Font::from_font_file(gc_context, descriptor, data, index, FontType::Device) {
+                    Ok(font) => {
+                        let name = font.descriptor().name().to_owned();
+                        tracing::debug!(
+                            "Loaded new device font \"{name}\" (bold: {is_bold}, italic: {is_italic}) from file"
+                        );
+                        self.device_fonts.register(font);
+                    }
+                    Err(err) => {
+                        warn!(
+                            "Failed to load device font \"{name}\" (index {index}) from file: {err}"
+                        );
+                    }
                 }
             }
             FontDefinition::ExternalRenderer {

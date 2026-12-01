@@ -3010,6 +3010,14 @@ impl Player {
         });
     }
 
+    /// Timffle: device fonts used after every default font's main font for
+    /// characters it lacks (see `Library::set_default_font_fallbacks`).
+    pub fn set_default_font_fallbacks(&mut self, names: Vec<String>) {
+        self.mutate_with_update_context(|context| {
+            context.library.set_default_font_fallbacks(names);
+        });
+    }
+
     /// Timffle: for a load that reports something before its response arrives
     /// (`MovieLoader`'s start step): a future to await first, when the request may
     /// not be answered yet (see `DeliveryGate`). Call it from the request's future.
