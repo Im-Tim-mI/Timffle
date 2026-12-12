@@ -381,13 +381,6 @@ export class InnerPlayer {
             "webkitfullscreenchange",
             this.fullScreenChange.bind(this),
         );
-        // Timffle: Stage.mouseLock — tell the player when the browser releases
-        // (Escape, leaving full screen) or grants the pointer lock.
-        document.addEventListener(
-            "pointerlockchange",
-            this.pointerLockChange.bind(this),
-        );
-
         this.instance = null;
         this.newZipWriter = null;
 
@@ -416,6 +409,14 @@ export class InnerPlayer {
         document.documentElement.addEventListener(
             "pointerdown",
             this.checkIfTouch.bind(this),
+            { signal },
+        );
+        // Timffle: Stage.mouseLock — tell the player when the browser releases
+        // (Escape, leaving full screen) or grants the pointer lock. Lives here
+        // so a removed player is not kept alive by `document`.
+        document.addEventListener(
+            "pointerlockchange",
+            this.pointerLockChange.bind(this),
             { signal },
         );
         this.setupTabVisibilityHandling(signal);

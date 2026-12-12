@@ -25,6 +25,7 @@ interface FakeHandle {
     destroyed: boolean;
     played: number;
     visibilityChecks: number;
+    mouseLockCalls: number;
     destroy(): void;
 }
 
@@ -40,7 +41,12 @@ function deferred<T>(): Deferred<T> {
 }
 
 function fakeHandle(): FakeHandle {
-    const state = { destroyed: false, played: 0, visibilityChecks: 0 };
+    const state = {
+        destroyed: false,
+        played: 0,
+        visibilityChecks: 0,
+        mouseLockCalls: 0,
+    };
     const methods: Record<string, unknown> = {
         destroy: () => {
             state.destroyed = true;
@@ -52,6 +58,9 @@ function fakeHandle(): FakeHandle {
         is_playing: () => {
             state.visibilityChecks++;
             return state.played > 0;
+        },
+        set_mouse_lock: () => {
+            state.mouseLockCalls++;
         },
         renderer_debug_info: () => "",
         renderer_name: () => "fake",
@@ -307,6 +316,55 @@ describe("InnerPlayer load lifecycle", function () {
             fire(dom.window.document, "visibilitychange");
             assert.equal(handles[1]!.visibilityChecks, 1);
             assert.equal(handles[0]!.visibilityChecks, 0);
+        });
+
+        // Timffle: the pointerlockchange listener holds the whole player; it
+        // must follow the same connect/disconnect lifecycle as the others.
+        it("include pointerlockchange and drop it on disconnect", async function () {
+            const doc = dom.window.document;
+            const signals: (AbortSignal | undefined)[] = [];
+            const original = doc.addEventListener;
+            doc.addEventListener = function (
+                type: string,
+                listener: EventListenerOrEventListenerObject | null,
+                options?: boolean | AddEventListenerOptions,
+            ) {
+                if (type === "pointerlockchange") {
+                    signals.push(
+                        typeof options === "object"
+                            ? options.signal
+                            : undefined,
+                    );
+                }
+                return original.call(this, type, listener, options);
+            };
+            try {
+                const { element, player, builderGate, buildGate, handles } =
+                    makePlayer();
+                builderGate.resolve(null);
+                buildGate.resolve(null);
+                await player.load(DATA);
+                fire(doc, "pointerlockchange");
+                assert.equal(handles[0]!.mouseLockCalls, 1);
+                // Registered once, through the document-listener controller.
+                assert.equal(signals.length, 1);
+                assert.ok(signals[0], "pointerlockchange has no AbortSignal");
+                assert.equal(signals[0]!.aborted, false);
+
+                element.remove();
+                player.destroy(); // disconnectedCallback
+                assert.equal(signals[0]!.aborted, true);
+
+                doc.body.appendChild(element);
+                player.updateStyles(); // connectedCallback
+                assert.equal(signals.length, 2);
+                assert.equal(signals[1]!.aborted, false);
+                await player.load(DATA);
+                fire(doc, "pointerlockchange");
+                assert.equal(handles[1]!.mouseLockCalls, 1);
+            } finally {
+                doc.addEventListener = original;
+            }
         });
     });
 });
