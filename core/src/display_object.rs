@@ -22,6 +22,7 @@ use ruffle_render::matrix3d::{Matrix3D, Trs3D};
 use ruffle_render::perspective_projection::PerspectiveProjection;
 use ruffle_render::pixel_bender::PixelBenderShaderHandle;
 use ruffle_render::transform::{ChainState, Mat4, Transform, TransformStack};
+use smallvec::SmallVec;
 use std::cell::{Cell, Ref, RefCell, RefMut};
 use std::fmt::Debug;
 use std::hash::Hash;
@@ -337,6 +338,10 @@ struct DisplayObjectBaseMut {
     /// If this Display Object should cacheAsBitmap - and if so, the cache itself.
     /// None means not cached, Some means cached.
     cache: Option<BitmapCache>,
+
+    /// Timffle: the 9-slice regions of the last render (see `scaling_grid_regions`).
+    /// Only objects with a `scale9Grid` ever allocate one.
+    scaling_grid_cache: Option<Box<ScalingGridCache>>,
 }
 
 impl Default for DisplayObjectBase<'_> {
@@ -346,6 +351,7 @@ impl Default for DisplayObjectBase<'_> {
                 filters: Default::default(),
                 blend_shader: None,
                 cache: None,
+                scaling_grid_cache: None,
             }),
             parent: Default::default(),
             place_frame: Default::default(),
@@ -1060,6 +1066,10 @@ impl<'gc> DisplayObjectBase<'gc> {
     /// Any subsequent calls will return false, indicating that you do not need to invalidate the ancestors.
     /// This is reset during rendering.
     fn invalidate_cached_bitmap(&self) -> bool {
+        // Timffle: whatever changed the picture may have changed the bounds the
+        // 9-slice regions are cut from (`scaling_grid_regions`). Cleared before
+        // the per-frame early return below so no change is ever missed.
+        self.set_flag(DisplayObjectFlags::SCALING_GRID_CACHE_VALID, false);
         if self.contains_flag(DisplayObjectFlags::CACHE_INVALIDATED) {
             return false;
         }
@@ -1572,6 +1582,7 @@ pub fn render_base<'gc>(
 // own. This is implemented by rendering the participating content once per
 // region, each time under a per-region affine transform and a rectangular
 // stencil mask (the same mechanism `scrollRect` uses).
+#[derive(Clone, Copy, Default)]
 struct ScalingGridRegion {
     /// The region, in the object's own (unscaled) coordinates.
     clip: Rectangle<Twips>,
@@ -1581,8 +1592,41 @@ struct ScalingGridRegion {
     /// Column (0..3) and row (0..3) of the region in the 3x3 grid. The
     /// region's left/right edges are grid edges `col` and `col + 1`, its
     /// top/bottom edges are grid edges `row` and `row + 1`.
-    col: usize,
-    row: usize,
+    col: u8,
+    row: u8,
+}
+
+/// The regions of one object's grid at one scale: at most nine, in row-major
+/// order, in a fixed array (no allocation per frame).
+#[derive(Clone, Copy, Default)]
+struct ScalingGridRegions {
+    regions: [ScalingGridRegion; 9],
+    len: u8,
+    /// Whether the grid applies at all: the object has a real extent. Without
+    /// one it is drawn normally (`len == 0` with `applies` draws nothing).
+    applies: bool,
+    /// Whether a child of the object is a timeline mask (clip depth); such an
+    /// object is drawn whole, like Flash does.
+    has_mask_child: bool,
+}
+
+impl ScalingGridRegions {
+    fn as_slice(&self) -> &[ScalingGridRegion] {
+        &self.regions[..self.len as usize]
+    }
+}
+
+/// What `scaling_grid_regions` found the last time, kept on the object. The
+/// bounds (a walk over the whole subtree) and the mask-child scan are reused
+/// while `SCALING_GRID_CACHE_VALID` is set; the regions are reused while the
+/// object's scale and grid are also unchanged, which is the usual case for a
+/// 9-sliced panel: it is scaled once and then drawn every frame.
+#[derive(Clone)]
+struct ScalingGridCache {
+    bounds: Rectangle<Twips>,
+    scale: (f32, f32),
+    grid: Rectangle<Twips>,
+    regions: ScalingGridRegions,
 }
 
 /// The per-axis mapping of a 9-slice grid: three segments (outer, centre, outer)
@@ -1634,7 +1678,7 @@ fn scaling_grid_axis(
 
 /// The nine regions of `this`'s scaling grid for its current scale, or `None`
 /// when the grid does not apply (no grid, not scaled, rotated/skewed or 3D).
-fn scaling_grid_regions<'gc>(this: DisplayObject<'gc>) -> Option<Vec<ScalingGridRegion>> {
+fn scaling_grid_regions<'gc>(this: DisplayObject<'gc>) -> Option<ScalingGridRegions> {
     let grid = this.applied_scaling_grid();
     if !grid.is_valid() {
         return None;
@@ -1653,39 +1697,79 @@ fn scaling_grid_regions<'gc>(this: DisplayObject<'gc>) -> Option<Vec<ScalingGrid
     if m.b != 0.0 || m.c != 0.0 || sx <= 0.0 || sy <= 0.0 || (sx == 1.0 && sy == 1.0) {
         return None;
     }
-    let bounds = this.bounds(BoundsMode::Engine);
-    if !bounds.is_valid() || bounds.width() <= Twips::ZERO || bounds.height() <= Twips::ZERO {
-        return None;
+    // The cached bounds and mask-child check are current while the flag is set;
+    // the cached regions on top of that while scale and grid are unchanged.
+    let cache_valid = base.contains_flag(DisplayObjectFlags::SCALING_GRID_CACHE_VALID);
+    let cached = base
+        .cell
+        .borrow()
+        .scaling_grid_cache
+        .as_ref()
+        .filter(|_| cache_valid)
+        .map(|cache| (cache.bounds, cache.scale, cache.grid, cache.regions));
+    if let Some((_, scale, cached_grid, regions)) = cached
+        && scale == (sx, sy)
+        && cached_grid == grid
+    {
+        return regions.applies.then_some(regions);
     }
-    let xs = scaling_grid_axis(bounds.x_min, bounds.x_max, grid.x_min, grid.x_max, sx);
-    let ys = scaling_grid_axis(bounds.y_min, bounds.y_max, grid.y_min, grid.y_max, sy);
-    let mut regions = Vec::with_capacity(9);
-    for (row, (y0, y1, ay, by)) in ys.into_iter().enumerate() {
-        for (col, (x0, x1, ax, bx)) in xs.into_iter().enumerate() {
-            if x1 <= x0 || y1 <= y0 || ax == 0.0 || ay == 0.0 {
-                continue;
+    let (bounds, has_mask_child) = match cached {
+        Some((bounds, _, _, regions)) => (bounds, regions.has_mask_child),
+        None => (
+            this.bounds(BoundsMode::Engine),
+            this.as_container()
+                .is_some_and(|ctr| ctr.iter_render_list().any(|c| c.clip_depth() > 0)),
+        ),
+    };
+    let mut regions = ScalingGridRegions {
+        has_mask_child,
+        applies: bounds.is_valid()
+            && bounds.width() > Twips::ZERO
+            && bounds.height() > Twips::ZERO,
+        ..Default::default()
+    };
+    if regions.applies {
+        let xs = scaling_grid_axis(bounds.x_min, bounds.x_max, grid.x_min, grid.x_max, sx);
+        let ys = scaling_grid_axis(bounds.y_min, bounds.y_max, grid.y_min, grid.y_max, sy);
+        for (row, (y0, y1, ay, by)) in ys.into_iter().enumerate() {
+            for (col, (x0, x1, ax, bx)) in xs.into_iter().enumerate() {
+                if x1 <= x0 || y1 <= y0 || ax == 0.0 || ay == 0.0 {
+                    continue;
+                }
+                regions.regions[regions.len as usize] = ScalingGridRegion {
+                    col: col as u8,
+                    row: row as u8,
+                    clip: Rectangle {
+                        x_min: x0,
+                        x_max: x1,
+                        y_min: y0,
+                        y_max: y1,
+                    },
+                    matrix: Matrix {
+                        a: ax / sx,
+                        b: 0.0,
+                        c: 0.0,
+                        d: ay / sy,
+                        tx: Twips::from_pixels((bx / sx) as f64),
+                        ty: Twips::from_pixels((by / sy) as f64),
+                    },
+                };
+                regions.len += 1;
             }
-            regions.push(ScalingGridRegion {
-                col,
-                row,
-                clip: Rectangle {
-                    x_min: x0,
-                    x_max: x1,
-                    y_min: y0,
-                    y_max: y1,
-                },
-                matrix: Matrix {
-                    a: ax / sx,
-                    b: 0.0,
-                    c: 0.0,
-                    d: ay / sy,
-                    tx: Twips::from_pixels((bx / sx) as f64),
-                    ty: Twips::from_pixels((by / sy) as f64),
-                },
-            });
         }
     }
-    Some(regions)
+    let cache = ScalingGridCache {
+        bounds,
+        scale: (sx, sy),
+        grid,
+        regions,
+    };
+    match &mut base.cell.borrow_mut().scaling_grid_cache {
+        Some(slot) => **slot = cache,
+        slot @ None => *slot = Some(Box::new(cache)),
+    }
+    base.set_flag(DisplayObjectFlags::SCALING_GRID_CACHE_VALID, true);
+    regions.applies.then_some(regions)
 }
 
 /// Whether a direct child of a 9-sliced object takes part in the slicing.
@@ -1751,10 +1835,11 @@ fn render_in_scaling_grid_regions<'gc>(
             // The box maps the unit square (1 px = 20 twips) to the region.
             let x0 = rect_mat.tx.to_pixels();
             let y0 = rect_mat.ty.to_pixels();
-            let x0s = xs.snap(region.col, x0);
-            let x1s = xs.snap(region.col + 1, x0 + rect_mat.a as f64);
-            let y0s = ys.snap(region.row, y0);
-            let y1s = ys.snap(region.row + 1, y0 + rect_mat.d as f64);
+            let (col, row) = (region.col as usize, region.row as usize);
+            let x0s = xs.snap(col, x0);
+            let x1s = xs.snap(col + 1, x0 + rect_mat.a as f64);
+            let y0s = ys.snap(row, y0);
+            let y1s = ys.snap(row + 1, y0 + rect_mat.d as f64);
             rect_mat.a = (x1s - x0s) as f32;
             rect_mat.d = (y1s - y0s) as f32;
             rect_mat.tx = Twips::from_pixels(x0s);
@@ -1777,28 +1862,29 @@ pub fn render_self_with_scaling_grid<'gc>(
     this: DisplayObject<'gc>,
     context: &mut RenderContext<'_, 'gc>,
 ) {
-    let Some(regions) = scaling_grid_regions(this) else {
+    let Some(all) = scaling_grid_regions(this) else {
         this.render_self(context);
         return;
     };
+    let regions = all.as_slice();
     if regions.is_empty() {
         return;
     }
     let Some(mc) = this.as_movie_clip() else {
         if child_follows_scaling_grid(this) {
-            render_in_scaling_grid_regions(context, &regions, |context| this.render_self(context));
+            render_in_scaling_grid_regions(context, regions, |context| this.render_self(context));
         } else {
             this.render_self(context);
         }
         return;
     };
     // Timeline masks (clip depths) among the children keep the normal path.
-    if mc.iter_render_list().any(|c| c.clip_depth() > 0) {
+    if all.has_mask_child {
         this.render_self(context);
         return;
     }
     if mc.drawing().is_some() {
-        render_in_scaling_grid_regions(context, &regions, |context| {
+        render_in_scaling_grid_regions(context, regions, |context| {
             if let Some(drawing) = mc.drawing() {
                 drawing.render(context);
             }
@@ -1806,12 +1892,13 @@ pub fn render_self_with_scaling_grid<'gc>(
     }
     // Children in render order: runs of participating children are drawn per
     // region, the others (text, bitmaps, rotated children, …) scale normally.
-    let mut run: Vec<DisplayObject<'gc>> = Vec::new();
-    let flush = |run: &mut Vec<DisplayObject<'gc>>, context: &mut RenderContext<'_, 'gc>| {
+    let mut run: SmallVec<[DisplayObject<'gc>; 16]> = SmallVec::new();
+    let flush = |run: &mut SmallVec<[DisplayObject<'gc>; 16]>,
+                 context: &mut RenderContext<'_, 'gc>| {
         if run.is_empty() {
             return;
         }
-        render_in_scaling_grid_regions(context, &regions, |context| {
+        render_in_scaling_grid_regions(context, regions, |context| {
             for child in run.iter() {
                 child.render(context);
             }
@@ -2907,6 +2994,16 @@ pub trait TDisplayObject<'gc>:
 
     #[no_dynamic]
     fn set_clip_depth(self, depth: Depth) {
+        // Timffle: a 9-sliced parent caches whether any child is a timeline mask
+        // (`scaling_grid_regions`); a clip depth change on an already placed child
+        // has to reach it.
+        if self.base().clip_depth() != depth
+            && let Some(parent) = self.parent()
+        {
+            parent
+                .base()
+                .set_flag(DisplayObjectFlags::SCALING_GRID_CACHE_VALID, false);
+        }
         self.base().set_clip_depth(depth);
     }
 
@@ -3058,6 +3155,10 @@ pub trait TDisplayObject<'gc>:
     #[no_dynamic]
     fn set_next_scroll_rect(self, rectangle: Rectangle<Twips>) {
         self.base().next_scroll_rect.set(rectangle);
+        // Timffle: a scroll rect replaces the object's own bounds (`bounds_with_transform`),
+        // which the 9-slice regions are cut from.
+        self.base()
+            .set_flag(DisplayObjectFlags::SCALING_GRID_CACHE_VALID, false);
 
         // Scroll rect is natively handled by cacheAsBitmap - don't invalidate self, only parents
         if let Some(parent) = self.parent() {
@@ -3498,8 +3599,12 @@ pub trait TDisplayObject<'gc>:
     fn pre_render(self, _context: &mut RenderContext<'_, 'gc>) {
         let this = self.base();
         this.clear_invalidate_flag();
-        this.scroll_rect
-            .set(this.has_scroll_rect().then(|| this.next_scroll_rect.get()));
+        let scroll_rect = this.has_scroll_rect().then(|| this.next_scroll_rect.get());
+        // Timffle: the applied scroll rect replaces the object's own bounds
+        // (`bounds_with_transform`), which its 9-slice regions are cut from.
+        if this.scroll_rect.replace(scroll_rect) != scroll_rect {
+            this.set_flag(DisplayObjectFlags::SCALING_GRID_CACHE_VALID, false);
+        }
     }
 
     fn render_self(self, _context: &mut RenderContext<'_, 'gc>) {}
@@ -4097,6 +4202,13 @@ bitflags! {
         /// (ArgumentError #2004). Flash keeps the rejected rectangle for the
         /// getter but does not slice with it.
         const SCALING_GRID_REJECTED    = 1 << 18;
+
+        /// Timffle: the bounds and the mask-child check stored in the object's
+        /// `scaling_grid_cache` are current. Cleared by `invalidate_cached_bitmap`
+        /// (every change that could move the object's content clears it, as it
+        /// does for a cached bitmap), by a scroll rect change and by a child's
+        /// clip depth change.
+        const SCALING_GRID_CACHE_VALID = 1 << 19;
     }
 }
 
