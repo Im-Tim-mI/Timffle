@@ -38,6 +38,13 @@ const REFUSAL_WINDOW_MS = 2000;
 const REFUSAL_SETTLE_MS = 500;
 /** Flash content that stays this long means the page accepted it (ms). */
 const ACCEPTED_AFTER_MS = 5000;
+/**
+ * How long after the page last read the plugin's version a refusal is still
+ * waited for (ms). A page refuses right after reading the version; one real
+ * page writes its Flash content about 24 s after loading on a slow link, so
+ * this is generous.
+ */
+const WATCH_AFTER_VERSION_READ_MS = 120_000;
 
 /**
  * @returns The `sessionStorage` of this page, or null when it is unavailable.
@@ -81,6 +88,9 @@ let pluginVersionRead = false;
  */
 export function notePluginVersionRead(): void {
     pluginVersionRead = true;
+    // Timffle: the page may refuse the version it just read; only now is it
+    // worth watching the page for that.
+    startRefusalWatch();
 }
 
 /**
@@ -107,15 +117,30 @@ function isFlashMovieElement(element: Element): boolean {
     return /\.swf(?:[?#]|$)/i.test(url);
 }
 
+const MOVIE_TAGS = new Set([
+    "EMBED",
+    "OBJECT",
+    "RUFFLE-EMBED",
+    "RUFFLE-OBJECT",
+]);
+
 /**
  * @param node A node.
  * @returns The Flash movie elements it is or contains.
  */
 function flashMovies(node: Node): Element[] {
+    // Timffle: most mutations add text or plain elements without children;
+    // decide on the node itself before asking the engine to query a subtree.
     if (!(node instanceof Element)) {
         return [];
     }
-    const found = isFlashMovieElement(node) ? [node] : [];
+    const found =
+        MOVIE_TAGS.has(node.tagName.toUpperCase()) && isFlashMovieElement(node)
+            ? [node]
+            : [];
+    if (node.firstElementChild === null) {
+        return found;
+    }
     for (const element of node.querySelectorAll(
         "embed, object, ruffle-embed, ruffle-object",
     )) {
@@ -156,9 +181,24 @@ export function shouldRetryWithFallback(state: {
     );
 }
 
-let watching = false;
+let watchArmed = false;
+let watchStopped = false;
+let watcher: MutationObserver | null = null;
+let watchDeadline: ReturnType<typeof setTimeout> | null = null;
+const INTERACTION_EVENTS = ["pointerdown", "keydown"];
+
+/** The first user interaction ends the watch; see `startRefusalWatch`. */
+function interacted(): void {
+    if (navigator.userActivation?.hasBeenActive) {
+        stopRefusalWatch();
+    }
+}
 
 /**
+ * Arm the refusal watch for this page (plugin polyfill installed with the
+ * first identity). The page is only watched from the moment it reads the
+ * plugin's version, since a refusal needs that; see `startRefusalWatch`.
+ *
  * Watch for the page taking its Flash content out again right after putting
  * it in (a website refusing this Flash Player version). Then remember the
  * fallback identity for this origin and load the page once more. Stops once
@@ -166,14 +206,57 @@ let watching = false;
  */
 export function watchFlashRefusal(): void {
     if (
-        watching ||
+        watchArmed ||
         typeof MutationObserver === "undefined" ||
         currentFlashIdentity().major !== FLASH_IDENTITY_FIRST.major
     ) {
         return;
     }
-    watching = true;
+    watchArmed = true;
+    if (pluginVersionRead) {
+        startRefusalWatch();
+    }
+}
+
+/**
+ * Stop watching for good: nothing that could still happen would make the page
+ * load again (Flash content accepted, the user touched the page, the page
+ * stopped reading the version long ago, or the page is being loaded again).
+ */
+function stopRefusalWatch(): void {
+    watchStopped = true;
+    watcher?.disconnect();
+    watcher = null;
+    for (const type of INTERACTION_EVENTS) {
+        window.removeEventListener(type, interacted, { capture: true });
+    }
+    if (watchDeadline !== null) {
+        clearTimeout(watchDeadline);
+        watchDeadline = null;
+    }
+}
+
+/**
+ * Start (or keep) watching the page for a refusal; called on every read of
+ * the plugin's version. Each read gives the page another
+ * `WATCH_AFTER_VERSION_READ_MS` to refuse. A user interaction ends the watch,
+ * as `shouldRetryWithFallback` never retries after one.
+ */
+function startRefusalWatch(): void {
+    if (!watchArmed || watchStopped) {
+        return;
+    }
+    if (watchDeadline !== null) {
+        clearTimeout(watchDeadline);
+    }
+    watchDeadline = setTimeout(stopRefusalWatch, WATCH_AFTER_VERSION_READ_MS);
+    if (watcher !== null) {
+        return;
+    }
     const addedAt = new WeakMap<Element, number>();
+    // How many movies `addedAt` knows; removed nodes are only looked at while
+    // there is one (the WeakMap cannot say).
+    let tracked = 0;
     let refusedAfterMs: number | null = null;
     let pending = false;
     const observer = new MutationObserver((records) => {
@@ -181,17 +264,24 @@ export function watchFlashRefusal(): void {
         // Records are in order, so content added and removed in the same
         // task is seen as added first.
         for (const record of records) {
+            if (record.type !== "childList") {
+                continue;
+            }
             for (const node of record.addedNodes) {
                 for (const movie of flashMovies(node)) {
                     if (!addedAt.has(movie)) {
                         addedAt.set(movie, now);
+                        tracked++;
                         setTimeout(() => {
                             if (movie.isConnected) {
-                                observer.disconnect();
+                                stopRefusalWatch();
                             }
                         }, ACCEPTED_AFTER_MS);
                     }
                 }
+            }
+            if (tracked === 0) {
+                continue;
             }
             for (const node of record.removedNodes) {
                 for (const movie of flashMovies(node)) {
@@ -235,12 +325,21 @@ export function watchFlashRefusal(): void {
             ) {
                 return;
             }
-            observer.disconnect();
+            stopRefusalWatch();
             console.info(
                 "Timffle: this page refused Flash Player 32; loading it again as Flash Player 34.",
             );
             window.location.reload();
         }, REFUSAL_SETTLE_MS);
     });
+    watcher = observer;
     observer.observe(document, { childList: true, subtree: true });
+    // A page the user has touched is never loaded again (see
+    // shouldRetryWithFallback), so the first interaction ends the watch.
+    for (const type of INTERACTION_EVENTS) {
+        window.addEventListener(type, interacted, {
+            capture: true,
+            passive: true,
+        });
+    }
 }
