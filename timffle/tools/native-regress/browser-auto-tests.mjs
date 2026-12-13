@@ -55,6 +55,9 @@ const realClick=async(sessionId,selector)=>{const r=await chrome.eval(sessionId,
 const until=async(fn,ms=5000)=>{const end=Date.now()+ms;while(Date.now()<end){const v=await fn();if(v)return v;await delay(80);}return false;};
 // How long a download (or the error page of a failed one) may take: Chrome needed more than 8 s to finish a 48-byte file on a busy machine. The wait ends as soon as the file is there.
 const DOWNLOAD_WAIT_MS=30000;
+// How long a helper process may stay after its last socket: a helper that serves many sockets from one process (1.5.0) leaves 30 s
+// after the last one closed, so that the next connection of the page does not start a process again; earlier helpers leave at once.
+const HELPER_EXIT_WAIT_MS=40000;
 // Real helpers are installed by their own --install into a disposable HOME,
 // and Chrome uses that HOME's default Google Chrome user data directory.
 const work=path.join(output,'chrome');
@@ -617,12 +620,25 @@ try{
   await until(()=>drain.stat.bytes-beforeBytes===262144);add('close-drains-queued-writes',drain.stat.bytes-beforeBytes===262144&&!drained.error&&drained.queued>0,{drained,bytes:drain.stat.bytes-beforeBytes});
   const flooded=await chrome.eval(bare.sessionId,'new Promise(resolve=>{const s=new WebSocket('+JSON.stringify(base+held.port)+');let errors=0;s.onerror=()=>errors++;s.onclose=()=>resolve({errors,state:s.readyState,buffered:s.bufferedAmount});s.onopen=()=>{try{s.send(new Uint8Array(2*1024*1024));}catch{};};})');
   add('send-queue-bounded',flooded.errors===1&&flooded.state===3&&flooded.buffered<=1048576,{flooded});
+  // Three sockets of one page at the same time: each gets its own bytes back and its own close (a helper that serves them from one
+  // process must keep them apart; one that starts a process each must still agree). `processes` says which kind served the run.
+  const trio=await chrome.eval(bare.sessionId,'new Promise(resolve=>{const out=[];let done=0;window.__trioProcesses=null;for(let i=0;i<3;i++){const s=new WebSocket('+JSON.stringify(base+small.port)+');s.binaryType="arraybuffer";const r={i,open:false,got:null,close:false,error:false};out.push(r);s.onopen=()=>{r.open=true;const b=new Uint8Array(6);b.fill(0x41+i);s.send(b);};s.onmessage=e=>{r.got=Array.from(new Uint8Array(e.data));};s.onerror=()=>{r.error=true};s.onclose=()=>{r.close=true;if(++done===3)resolve(out);};}setTimeout(()=>resolve(out),8000);})');
+  add('three-concurrent-sockets-isolated',trio.length===3&&trio.every(r=>r.open&&!r.error&&r.close&&JSON.stringify(r.got)===JSON.stringify(Array(6).fill(0x41+r.i))),{trio});
+  // Twenty connections one after another (a game that reconnects): the time from `new WebSocket` to open, per connection.
+  const reconnects=await chrome.eval(bare.sessionId,'(async()=>{const ms=[];for(let i=0;i<20;i++){const t=performance.now();const ok=await new Promise(resolve=>{const s=new WebSocket('+JSON.stringify(base+held.port)+');s.onopen=()=>{ms.push(performance.now()-t);s.close();resolve(true)};s.onerror=()=>resolve(false);setTimeout(()=>resolve(false),5000);});if(!ok)return {opened:i,ms};}const sorted=[...ms].sort((a,b)=>a-b);return {opened:20,ms:ms.map(v=>Math.round(v*100)/100),median:sorted[10],p90:sorted[17]};})()');
+  add('reconnect-20-times',reconnects.opened===20,{reconnects});
+  await until(()=>held.stat.closed>=held.stat.connections,5000);
+  // A socket that is idle for more than a minute stays connected (the service worker of the extension must not be put to sleep
+  // with a connection in its hands); bytes sent after that minute still come back.
+  await chrome.eval(bare.sessionId,'(()=>{window.__idle=null;const s=new WebSocket('+JSON.stringify(base+small.port)+');s.binaryType="arraybuffer";const r={open:false,got:null,close:false,error:false,sentAfterMs:0};const t=performance.now();s.onopen=()=>{r.open=true;setTimeout(()=>{r.sentAfterMs=Math.round(performance.now()-t);try{s.send(new Uint8Array([1,2,3,4,5,6]))}catch(e){r.error=true;window.__idle=r}},65000)};s.onmessage=e=>{r.got=Array.from(new Uint8Array(e.data))};s.onerror=()=>{r.error=true};s.onclose=()=>{r.close=true;window.__idle=r};setTimeout(()=>{window.__idle=r},80000);return true})()');
+  const idle=await chrome.wait(bare.sessionId,'window.__idle',90000);
+  add('idle-socket-65s-stays-connected',idle.open&&!idle.error&&idle.sentAfterMs>=65000&&JSON.stringify(idle.got)==='[1,2,3,4,5,6]'&&idle.close,{idle});
   const capped=await chrome.eval(bare.sessionId,'new Promise(resolve=>{window.__sockets=[];let open=0,error=0;for(let i=0;i<24;i++){const s=new WebSocket('+JSON.stringify(base+held.port)+');window.__sockets.push(s);s.onopen=()=>open++;s.onerror=()=>error++;}setTimeout(()=>resolve({open,error}),1500);})');
   add('native-process-cap',capped.open>0&&capped.open<=16&&capped.error>0&&countHelpers()<=16,{capped,processes:countHelpers()});
-  await setOrigins(['https://game.example','http://game.example']);await until(()=>countHelpers()===0);add('settings-revocation-closes-sockets',countHelpers()===0);
+  await setOrigins(['https://game.example','http://game.example']);await until(()=>countHelpers()===0,HELPER_EXIT_WAIT_MS);add('settings-revocation-closes-sockets',countHelpers()===0);
   await setOrigins([origin,'https://game.example','http://game.example']);
   const nav=await chrome.tab(origin+'/?bare');await chrome.wait(nav.sessionId,'window.RufflePlayer?.config?.socketProxy?.length');await chrome.eval(nav.sessionId,'new Promise(resolve=>{window.__s=new WebSocket('+JSON.stringify(base+held.port)+');window.__s.onopen=()=>resolve(true);window.__s.onerror=()=>resolve(false);})');
-  add('native-starts-on-demand',countHelpers()>0);await chrome.send('Page.navigate',{url:'about:blank'},nav.sessionId);await until(()=>countHelpers()===0);add('navigation-stops-native',countHelpers()===0);await chrome.send('Target.closeTarget',{targetId:bare.targetId});await chrome.send('Target.closeTarget',{targetId:nav.targetId});
+  add('native-starts-on-demand',countHelpers()>0);await chrome.send('Page.navigate',{url:'about:blank'},nav.sessionId);await until(()=>countHelpers()===0,HELPER_EXIT_WAIT_MS);add('navigation-stops-native',countHelpers()===0);await chrome.send('Target.closeTarget',{targetId:bare.targetId});await chrome.send('Target.closeTarget',{targetId:nav.targetId});
  }else if(mode==='production'){
   const before=small.stat.connections;await fixture('production-private-address-blocked',{},noConnect);add('production-no-local-tcp',small.stat.connections===before);
  }else if(mode==='delayed'){
@@ -663,7 +679,7 @@ try{
  const realWs=chrome.events.filter(e=>e.method==='Network.webSocketCreated').map(e=>e.params.url);
  if(mode==='localtest')add('network-observer-saw-native-websocket',realWs.some(s=>s==='ws://127.0.0.1:'+wsPort+'/'));
  add('no-network-websocket-to-helper-address',!realWs.some(s=>s.includes('timffle-socket.invalid')));
- await until(()=>countHelpers()===0);add('no-native-process-left',countHelpers()===0,{count:countHelpers()});
+ await until(()=>countHelpers()===0,HELPER_EXIT_WAIT_MS);add('no-native-process-left',countHelpers()===0,{count:countHelpers()});
  if(realHelper){
   const out=execFileSync(path.resolve(helper),['--uninstall'],{env:installEnv,encoding:'utf8'});
   await chrome.send('Page.reload',{},opts.sessionId);
