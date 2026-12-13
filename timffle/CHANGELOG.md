@@ -2,9 +2,9 @@
 
 版本號 `0.8.0.N`：前三段是基底 Ruffle 的版本（0.8.0），最後一段 `N` 是流水號（沿用前身專案的編號）。擴充功能與小幫手分開記版本：小幫手目前是 **1.4.1（protocol 2）**，只有在下面明確寫「小幫手有更新」時才需要重跑安裝程式。日期為 UTC。0.8.0.26295 以前是前身專案的紀錄。
 
-## 未發布（底層優化迴圈 opt-2026-12）
+## 0.8.0.26382 — 2026-12-13（底層優化迴圈 opt-2026-12：27 項，行為不變、每項都與真 Flash 32 比對）
 
-小幫手仍是 **1.4.1**。
+小幫手仍是 **1.4.1（protocol 2）**，不必重裝：安裝包裡的小幫手是從目前程式碼重新建置的（含下面兩項內部改動），行為與協定與已安裝的 1.4.1 相同，新舊搭配都實測過。
 
 - **網頁播放器：移除的播放器不再被 `document` 留住**：`Stage.mouseLock` 用的 `pointerlockchange` 監聽器原本在播放器建立時直接掛在 `document` 上，從頁面移除播放器後仍留著整個播放器物件；現在跟其他 `document`／`window` 監聽器一樣走同一個 `AbortController`，元素離開頁面就移除、回到頁面再掛回。量測（jsdom + 強制 GC，建 20 個播放器再移除）：修正前 20 個仍在記憶體中，修正後 1 個（以 `WeakRef` 計）。新單元測試 `inner-player-lifecycle`「include pointerlockchange and drop it on disconnect」。
 - **網頁播放器：`Mouse.hide()` 之後動畫游標不再又跑出來**：`Mouse.registerCursor()` 註冊的多格游標是用 `setInterval` 輪流寫畫布的 `cursor` 樣式；原本 `Mouse.hide()` 把它設成 `none` 之後，下一格就又被計時器改回圖片游標，而且分頁藏到背景時計時器照跑。現在只有游標顯示中且分頁在前景才跑這個計時器：`Mouse.hide()`／分頁進背景時停掉，`Mouse.show()`／回到前景時重新開始；`Mouse.cursor` 的名稱狀態不變（`web/src/ui.rs`、`web/src/lib.rs`）。游標隱藏或分頁在背景期間的計時器回呼：每秒 `frameRate` 次 → 0。新的真 Flash 比對黃金 `c2cursor_hide`（隱藏／顯示／重註冊／解除註冊時 `Mouse.cursor` 的值，真 Flash 跑兩次一致）。
