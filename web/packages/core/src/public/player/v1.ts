@@ -105,7 +105,9 @@ export interface PlayerV1 {
      * - `wheel` `{dy}` (lines, positive scrolls down).
      *
      * The player element also fires a `framerendered` event (detail
-     * `{width, height}`) after each frame it draws.
+     * `{width, height}`) after each frame it draws, once a listener for it
+     * has been added to the element. Listeners run after the player has
+     * finished the frame, so they may call `renderFrame()` or `injectInput()`.
      *
      * @returns Whether any event was applied.
      */

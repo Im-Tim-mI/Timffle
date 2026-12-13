@@ -143,6 +143,9 @@ struct RuffleInstance {
     background_tick_mode: bool,
     /// Timffle: a frame was not drawn in background tick mode; draw it once the page is shown.
     render_pending: bool,
+    /// Timffle: the page listens for `framerendered`; only then is the JS
+    /// player told about each drawn frame (see `set_frame_events`).
+    frame_events: bool,
     mouse_move_callback: Option<JsCallback<PointerEvent>>,
     mouse_enter_callback: Option<JsCallback<PointerEvent>>,
     mouse_leave_callback: Option<JsCallback<PointerEvent>>,
@@ -459,22 +462,39 @@ impl RuffleHandle {
     /// was drawn (false when nothing changed since the last drawing).
     pub fn render_frame(&self) -> bool {
         let mut drawn = false;
+        let mut frame_event = None;
         let _ = self.with_instance_mut(|instance| {
             let pending = instance.render_pending;
-            let js_player = instance.js_player.clone();
+            let js_player = instance.frame_events.then(|| instance.js_player.clone());
             let _ = instance.with_core_mut(|core| {
                 if core.needs_render() || pending {
                     core.render();
                     drawn = true;
-                    let dims = core.viewport_dimensions();
-                    js_player.on_frame_rendered(dims.width, dims.height);
+                    if let Some(js_player) = js_player {
+                        let dims = core.viewport_dimensions();
+                        frame_event = Some((js_player, dims.width, dims.height));
+                    }
                 }
             });
             if drawn {
                 instance.render_pending = false;
             }
         });
+        // Timffle: the page's `framerendered` listeners run after the core and
+        // the instance are released, so they may call back into the player.
+        if let Some((js_player, width, height)) = frame_event {
+            js_player.on_frame_rendered(width, height);
+        }
         drawn
+    }
+
+    /// Timffle: whether the page wants a `framerendered` event for each drawn
+    /// frame. Off until the page registers a listener, so a player nobody
+    /// listens to does not build and dispatch an event every frame.
+    pub fn set_frame_events(&self, enabled: bool) {
+        let _ = self.with_instance_mut(|instance| {
+            instance.frame_events = enabled;
+        });
     }
 
     pub fn has_focus(&self) -> bool {
@@ -824,6 +844,7 @@ impl RuffleHandle {
             animation_handler_id: None,
             background_tick_mode: false,
             render_pending: false,
+            frame_events: false,
             fps: fps::FrameStats::new(),
             wheel: RefCell::new(ruffle_core::wheel::WheelAccumulator::new()),
             injected_mouse: Cell::new((0.0, 0.0)),
@@ -1496,10 +1517,13 @@ impl RuffleHandle {
         let mut ime_notifications = Vec::new();
         let mut ime_js_player = None;
         let mut frame_js_player = None;
+        let mut frame_rendered = None;
         let _ = self.with_instance_mut(|instance| {
             background = instance.background_tick_mode;
             render_pending = instance.render_pending;
-            frame_js_player = Some(instance.js_player.clone());
+            if instance.frame_events {
+                frame_js_player = Some(instance.js_player.clone());
+            }
 
             // Timffle: collect IME notifications the core sent since the last tick.
             while let Ok(PlayerNotification::ImeNotification(notification)) =
@@ -1704,11 +1728,11 @@ impl RuffleHandle {
             } else if wants_render {
                 core.render();
                 render_pending = false;
-                // Timffle: tell the page a new frame is on the canvas (a page
-                // that encodes or captures the picture takes it now).
-                if let Some(js_player) = &frame_js_player {
+                // Timffle: remember the size for the page's `framerendered`
+                // event; it is dispatched below, once the core is unlocked.
+                if frame_js_player.is_some() {
                     let dims = core.viewport_dimensions();
-                    js_player.on_frame_rendered(dims.width, dims.height);
+                    frame_rendered = Some((dims.width, dims.height));
                 }
             }
         });
@@ -1719,6 +1743,13 @@ impl RuffleHandle {
                 .fps
                 .after_frame(timestamp, background, renders_total);
         });
+        // Timffle: tell the page a new frame is on the canvas (a page that
+        // encodes or captures the picture takes it now). Dispatched outside the
+        // core lock so a listener may call `renderFrame()`, `injectInput()` or
+        // read the frame stats without hitting "Unable to lock Ruffle core".
+        if let (Some(js_player), Some((width, height))) = (&frame_js_player, frame_rendered) {
+            js_player.on_frame_rendered(width, height);
+        }
     }
 
     fn on_metadata(self, swf_header: &ruffle_core::swf::HeaderExt) {

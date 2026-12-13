@@ -26,6 +26,7 @@ interface FakeHandle {
     played: number;
     visibilityChecks: number;
     mouseLockCalls: number;
+    frameEvents: boolean[];
     destroy(): void;
 }
 
@@ -46,10 +47,14 @@ function fakeHandle(): FakeHandle {
         played: 0,
         visibilityChecks: 0,
         mouseLockCalls: 0,
+        frameEvents: [] as boolean[],
     };
     const methods: Record<string, unknown> = {
         destroy: () => {
             state.destroyed = true;
+        },
+        set_frame_events: (enabled: boolean) => {
+            state.frameEvents.push(enabled);
         },
         play: () => {
             state.played++;
@@ -365,6 +370,34 @@ describe("InnerPlayer load lifecycle", function () {
             } finally {
                 doc.addEventListener = original;
             }
+        });
+    });
+
+    // Timffle: the core reports drawn frames (`framerendered`) only after the
+    // page asked for them; a player nobody listens to never turns it on.
+    describe("framerendered events", function () {
+        it("stay off until requested, then follow every instance", async function () {
+            const { player, builderGate, buildGate, handles } = makePlayer();
+            builderGate.resolve(null);
+            buildGate.resolve(null);
+            await player.load(DATA);
+            assert.deepEqual(handles[0]!.frameEvents, []);
+
+            player.enableFrameEvents();
+            assert.deepEqual(handles[0]!.frameEvents, [true]);
+
+            // A reload builds a new instance; the request carries over.
+            await player.load(DATA);
+            assert.deepEqual(handles[1]!.frameEvents, [true]);
+        });
+
+        it("can be requested before the instance exists", async function () {
+            const { player, builderGate, buildGate, handles } = makePlayer();
+            player.enableFrameEvents();
+            builderGate.resolve(null);
+            buildGate.resolve(null);
+            await player.load(DATA);
+            assert.deepEqual(handles[0]!.frameEvents, [true]);
         });
     });
 });

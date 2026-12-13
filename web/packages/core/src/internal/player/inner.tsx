@@ -881,6 +881,10 @@ export class InnerPlayer {
         this.instance = instance;
         // Timffle: IME composition (see imeEnabled).
         instance.set_ime_composition(this.imeEnabled);
+        // Timffle: `framerendered` events only when the page listens for them.
+        if (this.frameEventsWanted) {
+            instance.set_frame_events(true);
+        }
         // Timffle: the fps box ("Show frame rate" in the extension's settings).
         this.showFps = this.loadedConfig?.showFps === true;
 
@@ -1878,7 +1882,8 @@ export class InnerPlayer {
      */
     /**
      * Timffle: called by the core after it drew a frame; a page that encodes
-     * or captures the picture takes the canvas now.
+     * or captures the picture takes the canvas now. The core only calls this
+     * once the page has asked for frame events (see `enableFrameEvents`).
      */
     protected onFrameRendered(width: number, height: number): void {
         this.element.dispatchEvent(
@@ -1886,6 +1891,23 @@ export class InnerPlayer {
                 detail: { width, height },
             }),
         );
+    }
+
+    /**
+     * Timffle: whether the page listens for `framerendered`. The player
+     * element calls this when a listener for that event is registered; until
+     * then the core does not build and dispatch an event for every frame it
+     * draws. Sticky: once on, it stays on for later instances (reload) too.
+     */
+    private frameEventsWanted = false;
+
+    /**
+     * Timffle: asks the core to report every drawn frame as `framerendered`.
+     * Idempotent; also re-applied to each new instance.
+     */
+    enableFrameEvents(): void {
+        this.frameEventsWanted = true;
+        this.instance?.set_frame_events(true);
     }
 
     protected imeNotReady(): void {

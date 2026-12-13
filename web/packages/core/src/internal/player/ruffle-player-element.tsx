@@ -135,6 +135,25 @@ export class RufflePlayerElement extends HTMLElement implements PlayerElement {
         return this.#inner.renderFrame();
     }
 
+    /**
+     * Timffle: a `framerendered` listener switches the per-frame event on in
+     * the core; players nobody listens to skip building it every frame.
+     *
+     * @param type The event type.
+     * @param listener The listener.
+     * @param options Listener options.
+     */
+    override addEventListener(
+        type: string,
+        listener: EventListenerOrEventListenerObject,
+        options?: boolean | AddEventListenerOptions,
+    ): void {
+        if (type === InnerPlayer.FRAME_RENDERED) {
+            this.#inner.enableFrameEvents();
+        }
+        super.addEventListener(type, listener, options);
+    }
+
     set volume(value: number) {
         this.#inner.volume = value;
     }
