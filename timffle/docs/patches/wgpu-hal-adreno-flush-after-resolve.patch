@@ -1,0 +1,49 @@
+diff --git a/wgpu-hal/src/gles/adapter.rs b/wgpu-hal/src/gles/adapter.rs
+index 47b8115a8..40d54e861 100644
+--- a/wgpu-hal/src/gles/adapter.rs
++++ b/wgpu-hal/src/gles/adapter.rs
+@@ -920,6 +920,10 @@ impl super::Adapter {
+         );
+ 
+         let r = renderer.to_lowercase();
++        // Timffle: see [`super::Workarounds::FLUSH_AFTER_MULTISAMPLE_RESOLVE`].
++        if r.contains("adreno") {
++            workarounds.set(super::Workarounds::FLUSH_AFTER_MULTISAMPLE_RESOLVE, true);
++        }
+         // Check for Mesa sRGB clear bug. See
+         // [`super::PrivateCapabilities::MESA_I915_SRGB_SHADER_CLEAR`].
+         if context.is_owned()
+diff --git a/wgpu-hal/src/gles/mod.rs b/wgpu-hal/src/gles/mod.rs
+index 24e26c67e..36e6bd476 100644
+--- a/wgpu-hal/src/gles/mod.rs
++++ b/wgpu-hal/src/gles/mod.rs
+@@ -265,6 +265,11 @@ bitflags::bitflags! {
+         const MESA_I915_SRGB_SHADER_CLEAR = 1 << 0;
+         /// Buffer map must emulated because it is not supported natively
+         const EMULATE_BUFFER_MAP = 1 << 1;
++        /// Timffle: Adreno drivers (seen on an Adreno 840 through Android
++        /// WebView's WebGL 2) can let the multisample resolve blit run after
++        /// the framebuffers it uses have been re-attached, so the resolved
++        /// texture gets garbage. A flush right after the blit avoids it.
++        const FLUSH_AFTER_MULTISAMPLE_RESOLVE = 1 << 2;
+     }
+ }
+ 
+diff --git a/wgpu-hal/src/gles/queue.rs b/wgpu-hal/src/gles/queue.rs
+index 9984cd555..e4d6538d2 100644
+--- a/wgpu-hal/src/gles/queue.rs
++++ b/wgpu-hal/src/gles/queue.rs
+@@ -1187,6 +1187,13 @@ impl super::Queue {
+                         glow::NEAREST,
+                     )
+                 };
++                if self
++                    .shared
++                    .workarounds
++                    .contains(super::Workarounds::FLUSH_AFTER_MULTISAMPLE_RESOLVE)
++                {
++                    unsafe { gl.flush() };
++                }
+                 unsafe { gl.bind_framebuffer(glow::READ_FRAMEBUFFER, None) };
+                 unsafe { gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(self.draw_fbo)) };
+             }

@@ -674,10 +674,15 @@ impl<'gc> DisplayObjectBase<'gc> {
         if trig == 0.0 { 0.0 } else { trig * scale }
     }
 
+    /// Timffle: selects the AVM2 sign convention of `cache_scale_rotation`.
+    fn set_avm2_scale_sign(&self, avm2: bool) {
+        self.set_flag(DisplayObjectFlags::AVM2_SCALE_SIGN, avm2);
+    }
+
     /// Caches the scale and rotation factors for this display object, if necessary.
     /// Calculating these requires heavy trig ops, so we only do it when `_xscale`, `_yscale` or
     /// `_rotation` is accessed.
-    fn cache_scale_rotation(&self, avm2_sign: bool) {
+    fn cache_scale_rotation(&self) {
         if !self.scale_rotation_cached() {
             let Matrix { a, b, c, d, .. } = self.matrix.get();
             let a = f64::from(a);
@@ -710,9 +715,9 @@ impl<'gc> DisplayObjectBase<'gc> {
             // back as rotation 180, scaleY -2 (Flash Player 32,
             // `timffle_scale9grid_mirror`). AVM1 `_yscale` stays positive for
             // the same matrix (Flash Player 32 running the gnash
-            // `matrix_test`), so `avm2_sign` selects the convention. Either
-            // way scale, rotation and skew describe the same matrix.
-            if avm2_sign && f64::cos(skew) < 0.0 {
+            // `matrix_test`), so `AVM2_SCALE_SIGN` selects the convention.
+            // Either way scale, rotation and skew describe the same matrix.
+            if self.contains_flag(DisplayObjectFlags::AVM2_SCALE_SIGN) && f64::cos(skew) < 0.0 {
                 scale_y = -scale_y;
                 skew += if skew > 0.0 {
                     -std::f64::consts::PI
@@ -727,20 +732,20 @@ impl<'gc> DisplayObjectBase<'gc> {
         }
     }
 
-    fn rotation(&self, avm2_sign: bool) -> Degrees {
+    fn rotation(&self) -> Degrees {
         if self.has_matrix3d() {
             return Degrees::from_radians(self.trs3d.get().rotation[2].to_radians());
         }
-        self.cache_scale_rotation(avm2_sign);
+        self.cache_scale_rotation();
         self.rotation.get()
     }
 
-    fn set_rotation(&self, degrees: Degrees, avm2_sign: bool) -> bool {
+    fn set_rotation(&self, degrees: Degrees) -> bool {
         if self.has_matrix3d() {
             return self.set_rotation_z(degrees.into_radians().to_degrees());
         }
         self.set_transformed_by_script(true);
-        self.cache_scale_rotation(avm2_sign);
+        self.cache_scale_rotation();
         let changed = self.rotation.get() != degrees;
         self.rotation.set(degrees);
 
@@ -772,21 +777,21 @@ impl<'gc> DisplayObjectBase<'gc> {
         changed
     }
 
-    fn scale_x(&self, avm2_sign: bool) -> Percent {
+    fn scale_x(&self) -> Percent {
         if self.has_matrix3d() {
             return Percent::from_unit(self.trs3d.get().scale[0]);
         }
-        self.cache_scale_rotation(avm2_sign);
+        self.cache_scale_rotation();
         self.scale_x.get()
     }
 
-    fn set_scale_x(&self, mut value: Percent, avm2_sign: bool) -> bool {
+    fn set_scale_x(&self, mut value: Percent) -> bool {
         if self.has_matrix3d() {
             return self.edit_trs3d(|trs| trs.scale[0] = value.unit());
         }
         let changed = self.scale_x.get() != value;
         self.set_transformed_by_script(true);
-        self.cache_scale_rotation(avm2_sign);
+        self.cache_scale_rotation();
         self.scale_x.set(value);
 
         // Note - in order to match Flash's behavior, the 'scale_x' field is set to NaN
@@ -812,21 +817,21 @@ impl<'gc> DisplayObjectBase<'gc> {
         changed
     }
 
-    fn scale_y(&self, avm2_sign: bool) -> Percent {
+    fn scale_y(&self) -> Percent {
         if self.has_matrix3d() {
             return Percent::from_unit(self.trs3d.get().scale[1]);
         }
-        self.cache_scale_rotation(avm2_sign);
+        self.cache_scale_rotation();
         self.scale_y.get()
     }
 
-    fn set_scale_y(&self, mut value: Percent, avm2_sign: bool) -> bool {
+    fn set_scale_y(&self, mut value: Percent) -> bool {
         if self.has_matrix3d() {
             return self.edit_trs3d(|trs| trs.scale[1] = value.unit());
         }
         let changed = self.scale_y.get() != value;
         self.set_transformed_by_script(true);
-        self.cache_scale_rotation(avm2_sign);
+        self.cache_scale_rotation();
         self.scale_y.set(value);
 
         // Note - in order to match Flash's behavior, the 'scale_y' field is set to NaN
@@ -2455,6 +2460,22 @@ pub trait TDisplayObject<'gc>:
         }
     }
 
+    /// Timffle: this object and its ancestors below the stage, this object first, and the stage
+    /// if the chain reaches one. The walk the chain folds below share.
+    #[no_dynamic]
+    fn chain_below_stage(self) -> (Vec<DisplayObject<'gc>>, Option<Stage<'gc>>) {
+        let mut chain: Vec<DisplayObject<'gc>> = vec![self.into()];
+        let mut node = self.parent();
+        while let Some(ancestor) = node {
+            if let Some(stage) = ancestor.as_stage() {
+                return (chain, Some(stage));
+            }
+            chain.push(ancestor);
+            node = ancestor.parent();
+        }
+        (chain, None)
+    }
+
     /// The state of the chain of display objects from the stage down to this object (included), which folds
     /// all the matrices, 3D ones and perspective projections, into one mapping to the stage.
     /// `None` if this object is not on a stage, or if nothing on the chain or below this object is 3D (then
@@ -2471,17 +2492,8 @@ pub trait TDisplayObject<'gc>:
     /// (`None` off the stage), 3D or not. Also what `mapping_to_stage` is made of.
     #[no_dynamic]
     fn chain_state_to_stage_unchecked(self) -> Option<ChainState> {
-        let mut chain: Vec<DisplayObject<'gc>> = vec![self.into()];
-        let mut node = self.parent();
-        let stage = loop {
-            let ancestor = node?;
-            if let Some(stage) = ancestor.as_stage() {
-                break stage;
-            }
-            chain.push(ancestor);
-            node = ancestor.parent();
-        };
-        let (width, height) = stage.stage_size();
+        let (chain, stage) = self.chain_below_stage();
+        let (width, height) = stage?.stage_size();
         let mut state = ChainState::new(Matrix::IDENTITY, width as f64, height as f64);
         for (i, node) in chain.iter().enumerate().rev() {
             state = state.push(&node.base().transform(true));
@@ -2519,15 +2531,7 @@ pub trait TDisplayObject<'gc>:
     /// projection. Used for `Transform.getRelativeMatrix3D`.
     #[no_dynamic]
     fn matrix3d_to_stage(self) -> Mat4 {
-        let mut chain: Vec<DisplayObject<'gc>> = vec![self.into()];
-        let mut node = self.parent();
-        while let Some(ancestor) = node {
-            if ancestor.as_stage().is_some() {
-                break;
-            }
-            chain.push(ancestor);
-            node = ancestor.parent();
-        }
+        let (chain, _) = self.chain_below_stage();
         let mut product = Mat4::IDENTITY;
         for node in chain.iter().rev() {
             let local = match node.base().matrix3d() {
@@ -2718,7 +2722,9 @@ pub trait TDisplayObject<'gc>:
     /// Returned by the `_rotation`/`rotation` ActionScript properties.
     #[no_dynamic]
     fn rotation(self) -> Degrees {
-        let degrees = self.base().rotation(self.movie().is_action_script_3());
+        self.base()
+            .set_avm2_scale_sign(self.movie().is_action_script_3()); // Timffle
+        let degrees = self.base().rotation();
         self.set_scale_rotation_cached();
         degrees
     }
@@ -2728,10 +2734,9 @@ pub trait TDisplayObject<'gc>:
     /// This invalidates any ancestors cacheAsBitmap automatically.
     #[no_dynamic]
     fn set_rotation(self, radians: Degrees) {
-        if self
-            .base()
-            .set_rotation(radians, self.movie().is_action_script_3())
-        {
+        self.base()
+            .set_avm2_scale_sign(self.movie().is_action_script_3()); // Timffle
+        if self.base().set_rotation(radians) {
             self.set_scale_rotation_cached();
             if let Some(parent) = self.parent() {
                 // Self-transform changes are automatically handled,
@@ -2745,7 +2750,9 @@ pub trait TDisplayObject<'gc>:
     /// Returned by the `_xscale`/`scaleX` ActionScript properties.
     #[no_dynamic]
     fn scale_x(self) -> Percent {
-        let percent = self.base().scale_x(self.movie().is_action_script_3());
+        self.base()
+            .set_avm2_scale_sign(self.movie().is_action_script_3()); // Timffle
+        let percent = self.base().scale_x();
         self.set_scale_rotation_cached();
         percent
     }
@@ -2755,10 +2762,9 @@ pub trait TDisplayObject<'gc>:
     /// This invalidates any ancestors cacheAsBitmap automatically.
     #[no_dynamic]
     fn set_scale_x(self, value: Percent) {
-        if self
-            .base()
-            .set_scale_x(value, self.movie().is_action_script_3())
-        {
+        self.base()
+            .set_avm2_scale_sign(self.movie().is_action_script_3()); // Timffle
+        if self.base().set_scale_x(value) {
             self.set_scale_rotation_cached();
             if let Some(parent) = self.parent() {
                 // Self-transform changes are automatically handled,
@@ -2772,7 +2778,9 @@ pub trait TDisplayObject<'gc>:
     /// Returned by the `_yscale`/`scaleY` ActionScript properties.
     #[no_dynamic]
     fn scale_y(self) -> Percent {
-        let percent = self.base().scale_y(self.movie().is_action_script_3());
+        self.base()
+            .set_avm2_scale_sign(self.movie().is_action_script_3()); // Timffle
+        let percent = self.base().scale_y();
         self.set_scale_rotation_cached();
         percent
     }
@@ -2782,10 +2790,9 @@ pub trait TDisplayObject<'gc>:
     /// This invalidates any ancestors cacheAsBitmap automatically.
     #[no_dynamic]
     fn set_scale_y(self, value: Percent) {
-        if self
-            .base()
-            .set_scale_y(value, self.movie().is_action_script_3())
-        {
+        self.base()
+            .set_avm2_scale_sign(self.movie().is_action_script_3()); // Timffle
+        if self.base().set_scale_y(value) {
             self.set_scale_rotation_cached();
             if let Some(parent) = self.parent() {
                 // Self-transform changes are automatically handled,
@@ -4215,6 +4222,12 @@ bitflags! {
         /// does for a cached bitmap), by a scroll rect change and by a child's
         /// clip depth change.
         const SCALING_GRID_CACHE_VALID = 1 << 19;
+
+        /// Timffle: this object reads back scale and rotation with the AVM2
+        /// sign convention (see `DisplayObjectBase::cache_scale_rotation`).
+        /// Refreshed from the object's movie before every read, so the base
+        /// methods keep their upstream signatures.
+        const AVM2_SCALE_SIGN          = 1 << 20;
     }
 }
 

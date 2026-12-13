@@ -8,6 +8,7 @@ Timffle 是 Ruffle 的長期分支：`main` 分支包含 Ruffle 到 `nightly-202
 - 上游基準記在 [`../UPSTREAM.env`](../UPSTREAM.env)（`RUFFLE_BASE`、`FLASH_LSO_BASE`），合併新版後更新它。
 - `vendor/rust-flash-lso/` 是 rust-flash-lso 的 **git subtree**（含它自己的歷史），Timffle 對它的修改是之後的 commit。
 - `vendor/winit/` 是 crates.io 的 winit 0.30.13，原封不動匯入（那個 commit 記在 `UPSTREAM.env` 的 `WINIT_BASE`），Timffle 的修改（X11 滾輪按鈕放開不再捲動，移植自上游 winit `03dad26c43`）是之後的 commit；根目錄 `Cargo.toml` 的 `[patch.crates-io]` 讓所有相依（含 egui-winit）都用這份。上游 Ruffle 升級 winit 時：若新版已含該修正（0.31 起），刪掉 `vendor/winit` 與那條 `[patch]`；否則把新版同樣原封匯入一次、再套上修正、更新 `WINIT_BASE`。
+- `vendor/wgpu-hal/` 是 crates.io 的 wgpu-hal 30.0.1，同樣原封不動匯入（`UPSTREAM.env` 的 `WGPU_HAL_BASE`），Timffle 的修改只有一處（Adreno GPU 上多重取樣 resolve blit 之後補一次 flush，`Workarounds::FLUSH_AFTER_MULTISAMPLE_RESOLVE`）；同一份修改以 [`patches/wgpu-hal-adreno-flush-after-resolve.patch`](patches/wgpu-hal-adreno-flush-after-resolve.patch) 保存，路徑已對應 gfx-rs/wgpu 的 `wgpu-hal/`，可直接拿去開上游 PR。上游 wgpu 收下後：刪掉 `vendor/wgpu-hal` 與那條 `[patch]`。
 - Timffle 自己的東西集中在 `timffle/`；對 Ruffle 原有檔案的修改盡量小而集中，減少合併衝突。
 
 ## 合併新的 Ruffle 版本

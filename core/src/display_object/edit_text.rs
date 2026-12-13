@@ -429,19 +429,17 @@ impl<'gc> EditText<'gc> {
     }
 
     fn bounds_x_offset(self) -> Twips {
-        let scale_x = self
-            .base()
-            .scale_x(self.movie().is_action_script_3())
-            .unit();
+        self.base()
+            .set_avm2_scale_sign(self.movie().is_action_script_3()); // Timffle
+        let scale_x = self.base().scale_x().unit();
         let offset = self.0.bounds.get().x_min.to_pixels();
         Twips::from_pixels(scale_x * offset)
     }
 
     fn bounds_y_offset(self) -> Twips {
-        let scale_y = self
-            .base()
-            .scale_y(self.movie().is_action_script_3())
-            .unit();
+        self.base()
+            .set_avm2_scale_sign(self.movie().is_action_script_3()); // Timffle
+        let scale_y = self.base().scale_y().unit();
         let offset = self.0.bounds.get().y_min.to_pixels();
         Twips::from_pixels(scale_y * offset)
     }
