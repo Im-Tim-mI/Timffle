@@ -5,6 +5,9 @@ export const HELPER_STATUS_REQUEST = "socket_helper_status";
 /** From the "install the helper first" window, once the helper is there: reload the game page. */
 export const HELPER_CONTINUE_REQUEST = "socket_helper_continue";
 export const HELPER_PROTOCOL = 2;
+// Timffle: hello capability of helper 1.5.0: one process serves many sockets of
+// one website origin, each request and reply carrying the socket's `sid`.
+export const HELPER_MUX_CAP = "mux";
 export const MAX_SEND_BYTES = 65536;
 export const MAX_RECEIVE_BYTES = 32768;
 export const MAX_BUFFERED_BYTES = 1024 * 1024;
@@ -51,7 +54,7 @@ export interface SendRequest {
 }
 
 export type HelperReply =
-    | { type: "hello"; version: string; protocol: number }
+    | { type: "hello"; version: string; protocol: number; caps?: unknown }
     | { type: "opened" | "sent" | "closed" }
     | { type: "data"; data: string }
     | { type: "error"; code: string };
@@ -164,6 +167,25 @@ function checkHelperReply(
 /** The protocol number is the contract; a helper bug-fix release keeps working. */
 export function isCompatibleHello(reply: HelperReply): boolean {
     return reply.type === "hello" && reply.protocol === HELPER_PROTOCOL;
+}
+
+// Timffle: the capabilities a hello names; anything that is not a short name is ignored.
+export function helloCaps(reply: HelperReply): string[] {
+    return reply.type === "hello" && Array.isArray(reply.caps)
+        ? reply.caps.filter(
+              (cap): cap is string =>
+                  typeof cap === "string" && /^[a-z_]{1,32}$/u.test(cap),
+          )
+        : [];
+}
+
+// Timffle: the socket a shared helper's reply is for; a positive safe integer,
+// or undefined when the reply has none (a per-socket process, or a process-wide error).
+export function replySid(reply: HelperReply): number | undefined {
+    const sid = (reply as Record<string, unknown>)["sid"];
+    return typeof sid === "number" && Number.isSafeInteger(sid) && sid > 0
+        ? sid
+        : undefined;
 }
 
 export function isPageRequest(value: unknown): value is PageRequest {
