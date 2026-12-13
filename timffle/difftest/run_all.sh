@@ -8,6 +8,8 @@ flash=0
 tests=("$@")
 [ ${#tests[@]} -eq 0 ] && tests=($(ls expected | sed 's/\.txt$//'))
 for t in "${tests[@]}"; do
+  # No SWF (not built, or no source): compare.py reports SKIP; don't burn the timeout on a 404.
+  [ -f "bin/$t.swf" ] || { echo "skip $t (no bin/$t.swf)"; continue; }
   [ $flash = 1 ] && ./runner.py flash "$t" 110
   ./runner.py ruffle "$t" 110
 done

@@ -1,0 +1,19 @@
+# Known differences between Timffle and the Flash Player 32 goldens in expected/.
+# Format: <test> <reason>. compare.py reports a listed test that still differs as
+# KNOWN (not a failure) and a listed test that passes as PASS with a note to remove
+# the entry. Goldens stay the real Flash output; this file only says why Timffle is
+# allowed to differ. Add an entry only with the reason; never edit expected/ to hide
+# a difference. Checked 2026-12-13 (opt-2026-12 H1), desktop ruffle_desktop build,
+# core identical to main a3ccc0e39.
+issup Worker.isSupported/WorkerDomain.isSupported are false by design (single-threaded player, see Worker.as); Flash 32 desktop reports true. Everything else in the probe matches.
+s4system same Worker.isSupported design decision: createWorker returns null, so the junk-worker lines are absent.
+s1global flash.globalization: Timffle ships 22 locales (Flash 801), long weekday abbreviations instead of two-letter ones, pattern letters A/zh-TW time patterns differ; the same output is accepted as known_failure in tests/tests/swfs/avm2/globalization_flash32 (output.ruffle.txt).
+s2text Font.enumerateFonts(true) depends on the host's installed fonts: the golden machine (Wine) has >20 device fonts with duplicates and unsorted order; the Linux desktop build enumerates fewer, sorted names. Environment, not core.
+s5cursorlines CJK/kana line breaks depend on the device font the host resolves for the text; the golden was recorded with the Wine test fonts (install_test_fonts.sh), the Linux desktop build falls back to Noto Sans CJK. Cursor and bidi parts match. Environment.
+s5latin S5CursorLines.hx variant (-D s5name=s5latin, Latin parts only); its SWF is not in build_all.sh and the exact -D s5parts set used for the golden is not recorded, so it is SKIPped until rebuilt and re-verified.
+s6graphics readGraphicsData rounding: Flash returns stroke colour 00FE00 for alpha 0.749 and twip-rounded path data at 1 decimal (58.3, 64.15); Timffle returns the exact colour and 1/20 px values (58.25, 64.1). API-fidelity difference, outside the optimization loop.
+ltload Loader over HTTP on the desktop build: `open`/`progress` arrive three frames later than Flash under Wine against the same server.py (frame 4/5 vs 1); the content build order after delivery matches. The regression tests tests/tests/swfs/avm2/timffle_loader_timing_* express frames relative to delivery (D, D+1) for this reason. Timing/environment.
+ltload_big same as ltload.
+ltload_grand same as ltload.
+ltload_orphan same as ltload.
+fte_glyph_pixel_grid golden recorded for commit 49d50e33d; no Haxe source in src/ and no SWF in bin/, so it is SKIPped until the source is restored.
