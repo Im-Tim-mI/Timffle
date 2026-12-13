@@ -9,11 +9,14 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { WebSocketServer } from './vendor/ws/wrapper.mjs';
 
+// Destination policy. These ranges must stay identical to helper/policy.go
+// (blockedV4 / globalV6 / blockedV6); helper/policy_relay_test.go reads the
+// three lines below and fails when they drift.
 const blocked4 = new net.BlockList();
-for (const [ip,bits] of [['0.0.0.0',8],['10.0.0.0',8],['100.64.0.0',10],['127.0.0.0',8],['169.254.0.0',16],['172.16.0.0',12],['192.0.0.0',24],['192.0.2.0',24],['192.168.0.0',16],['198.18.0.0',15],['198.51.100.0',24],['203.0.113.0',24],['224.0.0.0',4],['240.0.0.0',4]]) blocked4.addSubnet(ip,bits,'ipv4');
+for (const [ip,bits] of [['0.0.0.0',8],['10.0.0.0',8],['100.64.0.0',10],['127.0.0.0',8],['169.254.0.0',16],['172.16.0.0',12],['192.0.0.0',24],['192.0.2.0',24],['192.88.99.0',24],['192.168.0.0',16],['198.18.0.0',15],['198.51.100.0',24],['203.0.113.0',24],['224.0.0.0',4],['240.0.0.0',4]]) blocked4.addSubnet(ip,bits,'ipv4');
 const global6 = new net.BlockList(); global6.addSubnet('2000::',3,'ipv6');
 const blocked6 = new net.BlockList();
-for (const [ip,bits] of [['2001::',32],['2001:db8::',32],['2002::',16]]) blocked6.addSubnet(ip,bits,'ipv6');
+for (const [ip,bits] of [['2001::',23],['2001:db8::',32],['2002::',16],['3fff::',20]]) blocked6.addSubnet(ip,bits,'ipv6');
 export function isPublicAddress(address) {
  const family=net.isIP(address);
  if(family===4) return !blocked4.check(address,'ipv4');
