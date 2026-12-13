@@ -408,8 +408,7 @@ impl<'gc> TDisplayObject<'gc> for Text<'gc> {
             let Some(text_matrix) = shared.text_transform.inverse() else {
                 return false;
             };
-            let _ = local_matrix;
-            let Some(local_point) = self.global_to_local(point) else {
+            let Some(local_point) = self.hit_test_local_point(context, &local_matrix, point) else {
                 return false;
             };
             point = text_matrix * local_point;

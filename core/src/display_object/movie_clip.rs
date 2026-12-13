@@ -2738,7 +2738,7 @@ impl<'gc> TDisplayObject<'gc> for MovieClip<'gc> {
                 }
             }
 
-            let Some(point) = self.global_to_local(point) else {
+            let Some(point) = self.hit_test_local_point(context, &local_matrix, point) else {
                 return false;
             };
             if let Some(drawing) = self.drawing()
@@ -3272,7 +3272,7 @@ impl<'gc> TInteractiveObject<'gc> for MovieClip<'gc> {
             // Check drawing, because this selects the current clip, it must have mouse enabled
             if self.world_bounds(BoundsMode::Engine).contains(point)
                 && let Some(drawing) = self.drawing()
-                && let Some(local_point) = self.global_to_local(point)
+                && let Some(local_point) = self.hit_test_local_point(context, &local_matrix, point)
                 && drawing.hit_test(local_point, &local_matrix)
             {
                 return if self.mouse_enabled() {

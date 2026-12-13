@@ -266,7 +266,7 @@ impl<'gc> TDisplayObject<'gc> for Graphic<'gc> {
 
     fn hit_test_shape(
         self,
-        _context: &mut UpdateContext<'gc>,
+        context: &mut UpdateContext<'gc>,
         point: Point<Twips>,
         options: HitTestOptions,
     ) -> bool {
@@ -278,7 +278,7 @@ impl<'gc> TDisplayObject<'gc> for Graphic<'gc> {
                 return false;
             };
             // (the stroke widths below need the matrix, the point needs the projection of a 3D object)
-            let Some(point) = self.global_to_local(point) else {
+            let Some(point) = self.hit_test_local_point(context, &local_matrix, point) else {
                 return false;
             };
             if let Some(drawing) = self.0.drawing.get() {

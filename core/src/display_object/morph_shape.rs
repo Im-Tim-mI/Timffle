@@ -142,7 +142,7 @@ impl<'gc> TDisplayObject<'gc> for MorphShape<'gc> {
 
     fn hit_test_shape(
         self,
-        _context: &mut UpdateContext<'gc>,
+        context: &mut UpdateContext<'gc>,
         point: Point<Twips>,
         options: HitTestOptions,
     ) -> bool {
@@ -153,7 +153,8 @@ impl<'gc> TDisplayObject<'gc> for MorphShape<'gc> {
                 let Some(local_matrix) = self.global_to_local_matrix() else {
                     return false;
                 };
-                let Some(local_point) = self.global_to_local(point) else {
+                let Some(local_point) = self.hit_test_local_point(context, &local_matrix, point)
+                else {
                     return false;
                 };
                 return ruffle_render::shape_utils::shape_hit_test(

@@ -2087,7 +2087,11 @@ pub trait TDisplayObject<'gc>:
     /// scroll rect is visible in.
     #[no_dynamic]
     fn world_bounds(self, mode: BoundsMode) -> Rectangle<Twips> {
-        if let Some(state) = self.chain_state_to_stage() {
+        // Timffle: one walk up the chain gives both the plain matrix and whether the chain is 3D.
+        let (plain, chain_is_3d) = self.chain_matrix_to_stage();
+        if (chain_is_3d || self.base().has_3d_descendant())
+            && let Some(state) = self.chain_state_to_stage_unchecked()
+        {
             // Bounds that follow the 3D projection, if anything here is 3D.
             let mut saw_3d = state.is_3d();
             let bounds = self.bounds_with_chain(&state, mode, &mut saw_3d);
@@ -2097,7 +2101,7 @@ pub trait TDisplayObject<'gc>:
         }
         // `bounds_with_transform` returns the scroll rect's size starting at
         // the origin, so we must not apply the scroll rect's own translation.
-        self.bounds_with_transform(&self.local_to_global_matrix_without_own_scroll_rect(), mode)
+        self.bounds_with_transform(&plain, mode)
     }
 
     /// Whether this object or something below it has a 3D matrix of its own.
@@ -2299,6 +2303,17 @@ pub trait TDisplayObject<'gc>:
     /// without applying the translation of this object's own scroll rect.
     #[no_dynamic]
     fn local_to_global_matrix_without_own_scroll_rect(self) -> Matrix {
+        self.chain_matrix_to_stage().0
+    }
+
+    /// Timffle: one walk up the chain for the 2D geometry: the product of the plain matrices from this
+    /// object's local space to the stage (without this object's own scroll rect, like
+    /// `local_to_global_matrix_without_own_scroll_rect`), and whether this object or an ancestor below the
+    /// stage has a 3D matrix (`chain_has_3d`). The 2D paths of the geometry below use this once instead of
+    /// walking the chain for each question.
+    #[no_dynamic]
+    fn chain_matrix_to_stage(self) -> (Matrix, bool) {
+        let mut has_3d = self.as_stage().is_none() && self.base().has_matrix3d();
         let mut node = self.parent();
         let mut matrix = self.base().matrix();
         while let Some(display_object) = node {
@@ -2311,9 +2326,19 @@ pub trait TDisplayObject<'gc>:
                 matrix = Matrix::translate(-rect.x_min, -rect.y_min) * matrix;
             }
             matrix = display_object.base().matrix() * matrix;
+            has_3d |= display_object.base().has_matrix3d();
             node = display_object.parent();
         }
-        matrix
+        (matrix, has_3d)
+    }
+
+    /// The translation of this object's own scroll rect (identity without one).
+    #[no_dynamic]
+    fn own_scroll_rect_shift(self) -> Matrix {
+        match self.scroll_rect() {
+            Some(rect) => Matrix::translate(-rect.x_min, -rect.y_min),
+            None => Matrix::IDENTITY,
+        }
     }
 
     /// Returns the matrix for transforming from this object's local space to global stage space.
@@ -2322,12 +2347,16 @@ pub trait TDisplayObject<'gc>:
     /// linearisation at the local origin. `local_to_global` and `global_to_local` (points) and `world_bounds`
     /// follow the perspective projection exactly, like what is drawn.
     fn local_to_global_matrix(self) -> Matrix {
-        let mut own = Matrix::IDENTITY;
-        if let Some(rect) = self.scroll_rect() {
-            own = Matrix::translate(-rect.x_min, -rect.y_min) * own;
+        let own = self.own_scroll_rect_shift();
+        let (plain, chain_is_3d) = self.chain_matrix_to_stage();
+        let plain = plain * own;
+        if !chain_is_3d {
+            return plain;
         }
-        let plain = self.local_to_global_matrix_without_own_scroll_rect() * own;
-        match self.projective_to_stage() {
+        match self
+            .chain_state_to_stage_unchecked()
+            .and_then(|s| s.projective())
+        {
             Some(f) => linearise(&f.mul(&Mat4::from_matrix(&own)), plain),
             None => plain,
         }
@@ -2342,6 +2371,13 @@ pub trait TDisplayObject<'gc>:
         if !self.base().has_3d_descendant() && !self.chain_has_3d() {
             return None;
         }
+        self.chain_state_to_stage_unchecked()
+    }
+
+    /// `chain_state_to_stage` without the 3D check: the folded chain for any object on a stage
+    /// (`None` off the stage), 3D or not. Also what `mapping_to_stage` is made of.
+    #[no_dynamic]
+    fn chain_state_to_stage_unchecked(self) -> Option<ChainState> {
         let mut chain: Vec<DisplayObject<'gc>> = vec![self.into()];
         let mut node = self.parent();
         let stage = loop {
@@ -2383,30 +2419,7 @@ pub trait TDisplayObject<'gc>:
     /// with the default projection too). `None` if this object is not on a stage.
     #[no_dynamic]
     fn mapping_to_stage(self) -> Option<Mat4> {
-        let mut chain: Vec<DisplayObject<'gc>> = vec![self.into()];
-        let mut node = self.parent();
-        let stage = loop {
-            let ancestor = node?;
-            if let Some(stage) = ancestor.as_stage() {
-                break stage;
-            }
-            chain.push(ancestor);
-            node = ancestor.parent();
-        };
-        let (width, height) = stage.stage_size();
-        let mut state = ChainState::new(Matrix::IDENTITY, width as f64, height as f64);
-        for (i, node) in chain.iter().enumerate().rev() {
-            state = state.push(&node.base().transform(true));
-            if i != 0
-                && let Some(rect) = node.scroll_rect()
-            {
-                state = state.push(&Transform {
-                    matrix: Matrix::translate(-rect.x_min, -rect.y_min),
-                    ..Default::default()
-                });
-            }
-        }
-        Some(state.mapping())
+        Some(self.chain_state_to_stage_unchecked()?.mapping())
     }
 
     /// The product of the 3D matrices (2D ones embedded) from the stage down to this object, with no
@@ -2436,7 +2449,16 @@ pub trait TDisplayObject<'gc>:
     /// Like `projective_to_stage`, for the space of this object's content (which a scroll rect shifts).
     #[no_dynamic]
     fn projective_content_to_stage(self) -> Option<Mat4> {
-        let f = self.projective_to_stage()?;
+        if !self.chain_has_3d() {
+            return None;
+        }
+        self.projective_content_of_3d_chain()
+    }
+
+    /// `projective_content_to_stage` for a chain already known to have a 3D matrix (saves the walk).
+    #[no_dynamic]
+    fn projective_content_of_3d_chain(self) -> Option<Mat4> {
+        let f = self.chain_state_to_stage_unchecked()?.projective()?;
         Some(match self.scroll_rect() {
             Some(rect) => f.mul(&Mat4::from_matrix(&Matrix::translate(
                 -rect.x_min,
@@ -2456,23 +2478,51 @@ pub trait TDisplayObject<'gc>:
     /// Converts a local position to a global stage position
     #[no_dynamic]
     fn local_to_global(self, local: Point<Twips>) -> Point<Twips> {
-        if let Some(f) = self.projective_content_to_stage() {
-            let (x, y) = f.project_unguarded(local.x.to_pixels(), local.y.to_pixels(), 0.0);
-            return Point::new(twips_nearest(x), twips_nearest(y));
+        let (plain, chain_is_3d) = self.chain_matrix_to_stage();
+        if chain_is_3d {
+            if let Some(f) = self.projective_content_of_3d_chain() {
+                let (x, y) = f.project_unguarded(local.x.to_pixels(), local.y.to_pixels(), 0.0);
+                return Point::new(twips_nearest(x), twips_nearest(y));
+            }
+            // 3D off the stage: `local_to_global_matrix` falls back to the plain matrices too.
+            return self.local_to_global_matrix() * local;
         }
-        self.local_to_global_matrix() * local
+        plain * self.own_scroll_rect_shift() * local
     }
 
     /// Converts a local position on the stage to a local position on this display object
     /// Returns `None` if the object has zero scale.
     #[no_dynamic]
     fn global_to_local(self, global: Point<Twips>) -> Option<Point<Twips>> {
-        if let Some(f) = self.projective_content_to_stage() {
-            // The point of this object's plane that is shown at `global`.
-            let (x, y) = f.unproject_plane(global.x.to_pixels(), global.y.to_pixels())?;
-            return Some(Point::new(twips_nearest(x), twips_nearest(y)));
+        let (plain, chain_is_3d) = self.chain_matrix_to_stage();
+        if chain_is_3d {
+            if let Some(f) = self.projective_content_of_3d_chain() {
+                // The point of this object's plane that is shown at `global`.
+                let (x, y) = f.unproject_plane(global.x.to_pixels(), global.y.to_pixels())?;
+                return Some(Point::new(twips_nearest(x), twips_nearest(y)));
+            }
+            return self.global_to_local_matrix().map(|matrix| matrix * global);
         }
-        self.global_to_local_matrix().map(|matrix| matrix * global)
+        (plain * self.own_scroll_rect_shift())
+            .inverse()
+            .map(|matrix| matrix * global)
+    }
+
+    /// Timffle: `global_to_local` for a hit test, where `local_matrix` is this object's
+    /// `global_to_local_matrix`, already in hand: on a 2D chain the point is that matrix applied (what the
+    /// 2D path computes), only a 3D chain pays for the projection. The stage's 3D mark skips even the chain
+    /// walk while no object on the stage is 3D (an object off the stage projects as 2D anyway).
+    #[no_dynamic]
+    fn hit_test_local_point(
+        self,
+        context: &UpdateContext<'gc>,
+        local_matrix: &Matrix,
+        global: Point<Twips>,
+    ) -> Option<Point<Twips>> {
+        if context.stage.base().has_3d_descendant() && self.chain_has_3d() {
+            return self.global_to_local(global);
+        }
+        Some(*local_matrix * global)
     }
 
     /// Converts the mouse position on the stage to a local position on this display object.
@@ -2480,7 +2530,9 @@ pub trait TDisplayObject<'gc>:
     /// This matches Flash's behavior for `mouseX`/`mouseY` on an object with zero scale.
     #[no_dynamic]
     fn local_mouse_position(self, context: &UpdateContext<'gc>) -> Point<Twips> {
-        if self.projective_content_to_stage().is_some()
+        let (plain, chain_is_3d) = self.chain_matrix_to_stage();
+        if chain_is_3d
+            && self.projective_content_of_3d_chain().is_some()
             && let Some(local) = self.global_to_local(*context.mouse_position)
         {
             // 3D: the point of this object's plane that is under the mouse
@@ -2496,7 +2548,11 @@ pub trait TDisplayObject<'gc>:
         let global_device_pixels = Matrix::TWIPS_TO_PIXELS * global_device_twips;
 
         // Make transformation matrix
-        let local_twips_to_global_twips = self.local_to_global_matrix();
+        let local_twips_to_global_twips = if chain_is_3d {
+            self.local_to_global_matrix()
+        } else {
+            plain * self.own_scroll_rect_shift()
+        };
         let twips_to_device_pixels = virtual_to_device * Matrix::TWIPS_TO_PIXELS;
         let local_twips_to_global_device_pixels =
             twips_to_device_pixels * local_twips_to_global_twips;
