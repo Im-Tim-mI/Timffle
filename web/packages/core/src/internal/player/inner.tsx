@@ -32,6 +32,8 @@ import { lookupElement } from "../register-element.js";
 import { configureBuilder } from "../builder.js";
 
 const DIMENSION_REGEX = /^\s*(\d+(\.\d+)?(%)?)/;
+// Timffle: one encoder for the IME preedit offsets (it used to be created per keystroke).
+const UTF8_ENCODER = new TextEncoder();
 
 let isAudioContextUnmuted = false;
 
@@ -1229,6 +1231,8 @@ export class InnerPlayer {
      * Timffle: the Web Audio node every sound of this player passes through
      * (already connected to the destination). Connect it to a recorder or an
      * encoder to take what the player plays. Null without Web Audio.
+     *
+     * @returns The player's output node, or null.
      */
     get audioNode(): AudioNode | null {
         return this.instance?.audio_output_node() ?? null;
@@ -1812,7 +1816,7 @@ export class InnerPlayer {
         }
         this.imeLastPreedit = key;
         // The core expects UTF-8 byte offsets.
-        const encoder = new TextEncoder();
+        const encoder = UTF8_ENCODER;
         const fromBytes = encoder.encode(text.slice(0, from)).length;
         const toBytes = encoder.encode(text.slice(0, to)).length;
         this.instance?.ime_preedit(text, fromBytes, toBytes);
@@ -1878,12 +1882,12 @@ export class InnerPlayer {
     }
 
     /**
-     * Timffle: called by the core when the focused text field loses the focus.
-     */
-    /**
      * Timffle: called by the core after it drew a frame; a page that encodes
      * or captures the picture takes the canvas now. The core only calls this
      * once the page has asked for frame events (see `enableFrameEvents`).
+     *
+     * @param width The viewport width in device pixels.
+     * @param height The viewport height in device pixels.
      */
     protected onFrameRendered(width: number, height: number): void {
         this.element.dispatchEvent(

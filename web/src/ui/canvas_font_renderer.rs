@@ -6,6 +6,8 @@ use ruffle_core::font::Glyph;
 use ruffle_core::swf::Twips;
 use ruffle_render::bitmap::Bitmap;
 use ruffle_render::bitmap::BitmapFormat;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::JsValue;
 use web_sys::OffscreenCanvas;
@@ -19,6 +21,55 @@ pub struct CanvasFontRenderer {
     ascent: f64,
     descent: f64,
     atlases: FontAtlases,
+    /// Timffle: the advance (`measureText(ch).width`) of every character
+    /// measured so far, so a kerning pair costs one `measureText`, not three.
+    advances: RefCell<HashMap<char, f64>>,
+    /// Timffle: the box the last glyph was drawn into (width, height); only
+    /// that part of the scratch canvas can hold ink and needs clearing.
+    last_glyph_box: Cell<(u32, u32)>,
+}
+
+/// Timffle: how the Windows name of the requested family resolves and whether
+/// the browser has a font of that name, computed once per renderer (it used to
+/// be resolved twice and probed up to three times, two `measureText` each).
+struct FamilyInfo {
+    /// `None` for the CSS generic families.
+    resolution: Option<ruffle_core::font::windows_metrics::Resolution>,
+    /// Lower-case family name as Windows Flash resolves it.
+    name: String,
+    /// The browser's answer to [`CanvasFontRenderer::is_installed`], once asked.
+    installed: Option<bool>,
+}
+
+impl FamilyInfo {
+    fn new(font_family: &str) -> Self {
+        let resolution = if CanvasFontRenderer::is_generic_family(font_family) {
+            None
+        } else {
+            Some(ruffle_core::font::windows_metrics::table().resolve(font_family))
+        };
+        let name = resolution
+            .map(|r| r.family().to_owned())
+            .unwrap_or_else(|| font_family.trim().to_lowercase());
+        Self {
+            resolution,
+            name,
+            installed: None,
+        }
+    }
+
+    fn installed(
+        &mut self,
+        ctx: &OffscreenCanvasRenderingContext2d,
+        font_str: &str,
+    ) -> Result<bool, JsValue> {
+        if let Some(installed) = self.installed {
+            return Ok(installed);
+        }
+        let installed = CanvasFontRenderer::is_installed(ctx, font_str)?;
+        self.installed = Some(installed);
+        Ok(installed)
+    }
 }
 
 /// The line metrics Windows gives a font that Flash content asks for by name.
@@ -40,6 +91,10 @@ impl CanvasFontRenderer {
 
     /// Divide each pixel into 20 (use twips precision). It affects metrics.
     const SCALE: f64 = 20.0;
+
+    /// Timffle: extra pixels cleared around the last glyph's box, see
+    /// [`Self::render_glyph_internal`].
+    const CLEAR_MARGIN_PX: u32 = 2;
 
     /// Line height (ascent + descent, in em) above which a stand-in font's
     /// line metrics are replaced by its CJK em box, see [`Self::line_metrics`].
@@ -133,12 +188,12 @@ impl CanvasFontRenderer {
             .dyn_into::<OffscreenCanvasRenderingContext2d>()
             .map_err(|err| JsValue::from_str(&format!("Not a 2d context: {err:?}")))?;
 
-        let font_str = Self::to_font_str(italic, bold, Self::SIZE_PX, font_family);
-        let font_str = Self::with_flash_substitute(&ctx, font_str, font_family)?;
+        let mut family = FamilyInfo::new(font_family);
+        let plain_font_str = Self::to_font_str(italic, bold, Self::SIZE_PX, font_family);
+        let font_str = Self::with_flash_substitute(&ctx, &plain_font_str, &mut family)?;
         tracing::debug!("Using the following font string: {font_str}");
-        Self::apply_style(&ctx, &font_str);
-
-        let (ascent, descent) = Self::line_metrics(&ctx, italic, bold, font_family)?;
+        let (ascent, descent) =
+            Self::line_metrics(&ctx, &plain_font_str, font_family, &mut family)?;
         Self::apply_style(&ctx, &font_str);
 
         Ok(Self {
@@ -148,6 +203,8 @@ impl CanvasFontRenderer {
             ascent,
             descent,
             atlases: atlases.clone(),
+            advances: RefCell::new(HashMap::new()),
+            last_glyph_box: Cell::new((0, 0)),
         })
     }
 
@@ -175,39 +232,30 @@ impl CanvasFontRenderer {
     /// Installed fonts and ordinary fallbacks keep the browser's metrics.
     fn line_metrics(
         ctx: &OffscreenCanvasRenderingContext2d,
-        italic: bool,
-        bold: bool,
+        font_str: &str,
         font_family: &str,
+        family: &mut FamilyInfo,
     ) -> Result<(f64, f64), JsValue> {
-        let font_str = Self::to_font_str(italic, bold, Self::SIZE_PX, font_family);
         // Timffle: the name as Windows Flash resolves it (localized and unknown
         // names are Times New Roman there, see `with_flash_substitute`).
-        let resolution = if Self::is_generic_family(font_family) {
-            None
-        } else {
-            Some(ruffle_core::font::windows_metrics::table().resolve(font_family))
-        };
-        let name = resolution
-            .map(|r| r.family().to_owned())
-            .unwrap_or_else(|| font_family.trim().to_lowercase());
         let windows_font = Self::WINDOWS_FONTS
             .iter()
-            .find(|font| font.names.contains(&name.as_str()));
+            .find(|font| font.names.contains(&family.name.as_str()));
         if let Some(font) = windows_font {
             let missing = matches!(
-                resolution,
+                family.resolution,
                 Some(ruffle_core::font::windows_metrics::Resolution::Missing)
             );
-            if font.even_if_installed || missing || !Self::is_installed(ctx, &font_str)? {
+            if font.even_if_installed || missing || !family.installed(ctx, font_str)? {
                 return Ok((font.ascent * Self::SIZE_PX, font.descent * Self::SIZE_PX));
             }
         }
-        ctx.set_font(&font_str);
+        ctx.set_font(font_str);
         let measurement = ctx.measure_text("Myjg")?;
         let ascent = measurement.font_bounding_box_ascent();
         let descent = measurement.font_bounding_box_descent();
         if ascent + descent <= Self::TALL_LINE_EM * Self::SIZE_PX
-            || (!Self::is_generic_family(font_family) && Self::is_installed(ctx, &font_str)?)
+            || (!Self::is_generic_family(font_family) && family.installed(ctx, font_str)?)
         {
             return Ok((ascent, descent));
         }
@@ -248,22 +296,20 @@ impl CanvasFontRenderer {
     /// the browser's wider default let out).
     fn with_flash_substitute(
         ctx: &OffscreenCanvasRenderingContext2d,
-        font_str: String,
-        font_family: &str,
+        font_str: &str,
+        family: &mut FamilyInfo,
     ) -> Result<String, JsValue> {
         use ruffle_core::font::windows_metrics::{Resolution, Substitute};
-        if Self::is_generic_family(font_family) {
-            return Ok(font_str);
+        let known = match family.resolution {
+            None => return Ok(font_str.to_owned()),
+            Some(Resolution::Known(known)) => known,
+            Some(Resolution::Missing) => return Ok(Self::missing_font_str(font_str)),
+        };
+        if family.installed(ctx, font_str)? {
+            return Ok(font_str.to_owned());
         }
         let table = ruffle_core::font::windows_metrics::table();
-        let family = match table.resolve(font_family) {
-            Resolution::Known(family) => family,
-            Resolution::Missing => return Ok(Self::missing_font_str(&font_str)),
-        };
-        if Self::is_installed(ctx, &font_str)? {
-            return Ok(font_str);
-        }
-        let fallback = match table.substitute(family) {
+        let fallback = match table.substitute(known) {
             Substitute::Sans => "Arial, Helvetica, sans-serif",
             Substitute::Serif => "\"Times New Roman\", Times, serif",
             Substitute::Mono => "\"Courier New\", Courier, monospace",
@@ -350,6 +396,18 @@ impl CanvasFontRenderer {
         Ok(self.ctx.measure_text(text)?.width())
     }
 
+    /// Timffle: a single character's advance, measured once and remembered
+    /// (`render_glyph_internal` stores it too, so a kerning pair of glyphs
+    /// already drawn needs no extra measurement).
+    fn char_advance(&self, character: char) -> Result<f64, JsValue> {
+        if let Some(&width) = self.advances.borrow().get(&character) {
+            return Ok(width);
+        }
+        let width = self.calculate_width(&character.to_string())?;
+        self.advances.borrow_mut().insert(character, width);
+        Ok(width)
+    }
+
     fn ensure_canvas_large_enough(&self, width: u32, height: u32) {
         if self.canvas.width() < width || self.canvas.height() < height {
             self.canvas.set_width(width);
@@ -365,6 +423,9 @@ impl CanvasFontRenderer {
     fn render_glyph_internal(&self, character: char) -> Result<Glyph, JsValue> {
         let text = &character.to_string();
         let metrics = self.ctx.measure_text(text)?;
+        self.advances
+            .borrow_mut()
+            .insert(character, metrics.width());
 
         let bitmap_width = metrics.actual_bounding_box_left() + metrics.actual_bounding_box_right();
         let bitmap_width = bitmap_width.ceil() as i32;
@@ -383,12 +444,21 @@ impl CanvasFontRenderer {
 
         self.ensure_canvas_large_enough(bitmap_width as u32, bitmap_height as u32);
 
+        // Timffle: clear the union of the previous glyph's box and this one
+        // (plus a margin for ink a font puts just outside its reported
+        // bounds), not the whole scratch canvas, which grows to the largest
+        // glyph seen and used to be wiped for every new glyph.
+        let (last_width, last_height) = self.last_glyph_box.get();
+        let clear_width = (bitmap_width as u32).max(last_width) + Self::CLEAR_MARGIN_PX;
+        let clear_height = (bitmap_height as u32).max(last_height) + Self::CLEAR_MARGIN_PX;
         self.ctx.clear_rect(
             0.0,
             0.0,
-            self.canvas.width() as f64,
-            self.canvas.height() as f64,
+            f64::from(clear_width.min(self.canvas.width())),
+            f64::from(clear_height.min(self.canvas.height())),
         );
+        self.last_glyph_box
+            .set((bitmap_width as u32, bitmap_height as u32));
         self.ctx.fill_text(text, -bitmap_tx, -bitmap_ty)?;
 
         let image_data = self.ctx.get_image_data(0, 0, bitmap_width, bitmap_height)?;
@@ -407,8 +477,8 @@ impl CanvasFontRenderer {
     }
 
     fn calculate_kerning_internal(&self, left: char, right: char) -> Result<Twips, JsValue> {
-        let left_width = self.calculate_width(&left.to_string())?;
-        let right_width = self.calculate_width(&right.to_string())?;
+        let left_width = self.char_advance(left)?;
+        let right_width = self.char_advance(right)?;
         let both_width = self.calculate_width(&format!("{left}{right}"))?;
 
         let kern = both_width - left_width - right_width;

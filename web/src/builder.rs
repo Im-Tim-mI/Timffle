@@ -113,8 +113,20 @@ impl Default for RuffleInstanceBuilder {
 }
 
 /// `GL_MAX_VERTEX_UNIFORM_VECTORS` of a scratch WebGL 2 context (timffle).
+///
+/// The answer is a property of the browser and GPU, so it is probed once per
+/// page: a scratch WebGL context costs 10-50 ms on weak machines, and every
+/// player (or reload) used to pay it.
 #[cfg(all(feature = "wgpu-webgl", target_family = "wasm"))]
 fn webgl2_max_vertex_uniform_vectors(document: &web_sys::Document) -> Option<u64> {
+    thread_local! {
+        static PROBED: std::cell::OnceCell<Option<u64>> = const { std::cell::OnceCell::new() };
+    }
+    PROBED.with(|cell| *cell.get_or_init(|| probe_webgl2_max_vertex_uniform_vectors(document)))
+}
+
+#[cfg(all(feature = "wgpu-webgl", target_family = "wasm"))]
+fn probe_webgl2_max_vertex_uniform_vectors(document: &web_sys::Document) -> Option<u64> {
     const MAX_VERTEX_UNIFORM_VECTORS: u32 = 0x8DFB;
     let call = |target: &JsValue, name: &str, args: &js_sys::Array| -> Option<JsValue> {
         let method: js_sys::Function = js_sys::Reflect::get(target, &name.into())

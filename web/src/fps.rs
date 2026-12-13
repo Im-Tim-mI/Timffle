@@ -62,24 +62,33 @@ impl FrameStats {
                 self.raf_deltas.pop_front();
             }
             self.raf_deltas.push_back(dt);
-            if self.raf_deltas.len() >= 20 {
-                let mut sorted: Vec<f64> = self.raf_deltas.iter().copied().collect();
-                sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
-                let median = sorted[sorted.len() / 2];
-                if median > 0.5 {
-                    // Snap to the usual refresh rates so 16.7 ms reads as 60 Hz.
-                    let hz = 1000.0 / median;
-                    self.refresh_hz = USUAL_REFRESH_RATES
-                        .iter()
-                        .copied()
-                        .find(|&r| (hz - r).abs() <= r * 0.06)
-                        .unwrap_or(hz);
-                }
-            }
             self.period_rafs += 1;
             if dt > self.refresh_interval() * 1.5 {
                 self.period_dropped += 1;
             }
+        }
+    }
+
+    /// Re-estimates the display's refresh rate from the median animation-frame interval.
+    /// Called when a stats window closes (twice a second), not on every frame: the sort of
+    /// the 120 intervals is the only allocation in this module and the overlay reads the
+    /// rate at 2 Hz anyway. The late-frame test in [`Self::on_animation_frame`] uses the
+    /// rate of the previous window.
+    fn update_refresh_rate(&mut self) {
+        if self.raf_deltas.len() < 20 {
+            return;
+        }
+        let mut sorted: Vec<f64> = self.raf_deltas.iter().copied().collect();
+        sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let median = sorted[sorted.len() / 2];
+        if median > 0.5 {
+            // Snap to the usual refresh rates so 16.7 ms reads as 60 Hz.
+            let hz = 1000.0 / median;
+            self.refresh_hz = USUAL_REFRESH_RATES
+                .iter()
+                .copied()
+                .find(|&r| (hz - r).abs() <= r * 0.06)
+                .unwrap_or(hz);
         }
     }
 
@@ -89,6 +98,7 @@ impl FrameStats {
             return;
         }
         if ts - self.win_start >= STATS_WINDOW_MS {
+            self.update_refresh_rate();
             let n = renders_total.saturating_sub(self.renders_at_win_start) as f64;
             self.fps = n * 1000.0 / (ts - self.win_start);
             self.renders_at_win_start = renders_total;

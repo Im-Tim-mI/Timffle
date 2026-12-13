@@ -19,7 +19,9 @@ use crate::builder::RuffleInstanceBuilder;
 static GLOBAL: ruffle_core::memory::CountingAllocator<std::alloc::System> =
     ruffle_core::memory::CountingAllocator(std::alloc::System);
 use external_interface::{external_to_js_value, js_to_external_value};
-use input::{web_input_to_ruffle_key_descriptor, web_to_ruffle_text_control};
+use input::{
+    key_descriptor_from_parts, web_input_to_ruffle_key_descriptor, web_to_ruffle_text_control,
+};
 use js_sys::{Error as JsError, Uint8Array};
 use ruffle_core::context::UpdateContext;
 use ruffle_core::context_menu::ContextMenuCallback;
@@ -692,8 +694,24 @@ impl RuffleHandle {
     /// - `wheel` `{dy}`: lines, positive scrolls down.
     /// Other kinds are ignored. Returns whether any event was applied.
     pub fn inject_input(&self, message: JsValue) -> bool {
+        // Timffle: the property names cross into JavaScript once per thread,
+        // not once per field per event (a controller app sends a stream of
+        // `at` events).
+        thread_local! {
+            static NAMES: [(&'static str, JsValue); 10] = [
+                "ev", "k", "down", "code", "key", "text", "x", "y", "button", "dy",
+            ]
+            .map(|name| (name, JsValue::from_str(name)));
+        }
         let get = |object: &JsValue, name: &str| {
-            js_sys::Reflect::get(object, &JsValue::from_str(name)).unwrap_or(JsValue::UNDEFINED)
+            NAMES.with(|names| {
+                let key = names
+                    .iter()
+                    .find(|(n, _)| *n == name)
+                    .map(|(_, key)| key.clone())
+                    .unwrap_or_else(|| JsValue::from_str(name));
+                js_sys::Reflect::get(object, &key).unwrap_or(JsValue::UNDEFINED)
+            })
         };
         let events = get(&message, "ev");
         let Some(events) = events.dyn_ref::<js_sys::Array>() else {
@@ -715,16 +733,10 @@ impl RuffleHandle {
                             let key_name = get(&event, "key")
                                 .as_string()
                                 .unwrap_or_else(|| key_name_from_code(&code));
-                            let init = web_sys::KeyboardEventInit::new();
-                            init.set_code(&code);
-                            init.set_key(&key_name);
-                            let Ok(js_event) = KeyboardEvent::new_with_keyboard_event_init_dict(
-                                if down { "keydown" } else { "keyup" },
-                                &init,
-                            ) else {
-                                continue;
-                            };
-                            let key = web_input_to_ruffle_key_descriptor(&js_event);
+                            // Timffle: mapped straight from the strings (a
+                            // `KeyboardEventInit` without a location is
+                            // location 0, as before).
+                            let key = key_descriptor_from_parts(&code, &key_name, 0);
                             if down {
                                 core.handle_event(PlayerEvent::KeyDown { key });
                                 if let Some(control_code) =
@@ -934,14 +946,29 @@ impl RuffleHandle {
                             let client_x = f64::from(js_event.client_x());
                             let client_y = f64::from(js_event.client_y());
                             let mut replayed = false;
-                            let samples = js_sys::Reflect::get(
-                                &js_event,
-                                &JsValue::from_str("getCoalescedEvents"),
-                            )
-                            .ok()
-                            .filter(|f| f.is_function())
-                            .map(|_| js_event.get_coalesced_events())
-                            .unwrap_or_default();
+                            // Whether the method exists is a property of the
+                            // page (secure context or not), so it is looked up
+                            // once, not per pointer event.
+                            thread_local! {
+                                static HAS_COALESCED: Cell<Option<bool>> = const { Cell::new(None) };
+                            }
+                            let has_coalesced = HAS_COALESCED.with(|cell| {
+                                cell.get().unwrap_or_else(|| {
+                                    let has = js_sys::Reflect::get(
+                                        &js_event,
+                                        &JsValue::from_str("getCoalescedEvents"),
+                                    )
+                                    .ok()
+                                    .is_some_and(|f| f.is_function());
+                                    cell.set(Some(has));
+                                    has
+                                })
+                            });
+                            let samples = if has_coalesced {
+                                js_event.get_coalesced_events()
+                            } else {
+                                js_sys::Array::new()
+                            };
                             for sample in samples.iter() {
                                 let Some(sample) = sample.dyn_ref::<PointerEvent>() else {
                                     continue;
@@ -1635,16 +1662,13 @@ impl RuffleHandle {
             instance.timestamp = Some(timestamp);
         });
 
-        // Timffle: frame-rate statistics for the fps overlay.
-        let renders_before = self.with_core(|core| core.render_count()).unwrap_or(0);
-        let _ = self.with_instance_mut(|instance| {
-            instance
-                .fps
-                .on_animation_frame(timestamp, dt, renders_before);
-        });
-
         // Tick the Ruffle core.
-        let _ = self.with_core_mut(|core| {
+        // Timffle: the picture counter before and after the tick feeds the fps
+        // overlay; it is read inside this one lock instead of two more
+        // `with_core` round trips (slab lookup, borrow, Arc clone, subscriber
+        // switch) per animation frame.
+        let render_counts = self.with_core_mut(|core| {
+            let renders_before = core.render_count();
             for event in gamepad_button_events {
                 core.handle_event(event);
             }
@@ -1735,13 +1759,21 @@ impl RuffleHandle {
                     frame_rendered = Some((dims.width, dims.height));
                 }
             }
+            (renders_before, core.render_count())
         });
-        let renders_total = self.with_core(|core| core.render_count()).unwrap_or(0);
         let _ = self.with_instance_mut(|instance| {
             instance.render_pending = render_pending;
-            instance
-                .fps
-                .after_frame(timestamp, background, renders_total);
+            // Timffle: frame-rate statistics for the fps overlay. Both steps
+            // run here, after the tick: `on_animation_frame` only depends on
+            // the timestamps and the counter before the tick.
+            if let Ok((renders_before, renders_total)) = render_counts {
+                instance
+                    .fps
+                    .on_animation_frame(timestamp, dt, renders_before);
+                instance
+                    .fps
+                    .after_frame(timestamp, background, renders_total);
+            }
         });
         // Timffle: tell the page a new frame is on the canvas (a page that
         // encodes or captures the picture takes it now). Dispatched outside the
@@ -1860,8 +1892,10 @@ fn key_name_from_code(code: &str) -> String {
 }
 
 fn is_ime_key(event: &KeyboardEvent) -> bool {
+    // Timffle: `key()` builds a JavaScript string; test the two plain numbers
+    // and booleans first so an ordinary key costs no allocation.
     IME_COMPOSITION.load(Ordering::Relaxed)
-        && (event.is_composing() || event.key_code() == 229 || event.key() == "Process")
+        && (event.key_code() == 229 || event.is_composing() || event.key() == "Process")
 }
 
 /// Timffle: whether the IME composition path is on (set by the web player, see

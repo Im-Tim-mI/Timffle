@@ -4,9 +4,17 @@ use ruffle_core::events::{
 use web_sys::KeyboardEvent;
 
 pub fn web_input_to_ruffle_key_descriptor(event: &KeyboardEvent) -> KeyDescriptor {
-    let physical_key = map_physical_key(&event.code());
-    let logical_key = map_logical_key(&event.key());
-    let key_location = map_key_location(event.location());
+    key_descriptor_from_parts(&event.code(), &event.key(), event.location())
+}
+
+/// Timffle: the same mapping from the `code`, `key` and `location` values of a
+/// `KeyboardEvent`, for input that does not come as a browser event
+/// (`RuffleHandle::inject_input` used to build a `KeyboardEvent` just to read
+/// these three back).
+pub fn key_descriptor_from_parts(code: &str, key: &str, location: u32) -> KeyDescriptor {
+    let physical_key = map_physical_key(code);
+    let logical_key = map_logical_key(key);
+    let key_location = map_key_location(location);
     KeyDescriptor {
         physical_key,
         logical_key,
