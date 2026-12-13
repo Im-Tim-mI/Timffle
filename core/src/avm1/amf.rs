@@ -247,7 +247,11 @@ fn strict_array_length<'gc>(
     for key in array.get_keys(activation, false) {
         let key = key.to_utf8_lossy();
         let index = key.parse::<usize>().ok()?;
-        if index >= length || index.to_string() != key {
+        // The key must be the canonical spelling of the index: `parse` also
+        // accepts a leading `+` and leading zeros. (Checked on the key itself:
+        // spelling the index again allocated a string per element.)
+        let canonical = !key.starts_with('+') && (key.len() == 1 || !key.starts_with('0'));
+        if index >= length || !canonical {
             return None;
         }
     }

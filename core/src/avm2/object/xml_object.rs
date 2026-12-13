@@ -121,7 +121,8 @@ impl<'gc> XmlObject<'gc> {
                 .node
                 .get()
                 .children_named(activation.gc(), name)
-                .into_iter()
+                .iter()
+                .copied()
                 .map(E4XOrXml::E4X)
                 .collect::<Vec<_>>()
         } else if let E4XNodeKind::Element {

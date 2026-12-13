@@ -28,6 +28,7 @@ use ruffle_macros::istr;
 use std::cell::Cell;
 use std::cell::{Ref, RefMut};
 use std::fmt::{self, Debug};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 mod is_xml_name;
@@ -141,7 +142,27 @@ struct ChildCache<'gc> {
     /// namespace and its URI. These are the only parts of the name
     /// `matches_name` looks at besides the local name.
     namespaces: Vec<(bool, Option<AvmString<'gc>>)>,
-    children: Vec<E4XNode<'gc>>,
+    /// Shared with the callers: a hit hands out another reference instead of
+    /// copying the list.
+    children: Rc<Vec<E4XNode<'gc>>>,
+}
+
+/// Timffle: the result of `children_named`; the remembered list when there is
+/// one, otherwise the freshly computed one. Dereferences to the nodes.
+pub enum ChildList<'gc> {
+    Owned(Vec<E4XNode<'gc>>),
+    Shared(Rc<Vec<E4XNode<'gc>>>),
+}
+
+impl<'gc> std::ops::Deref for ChildList<'gc> {
+    type Target = [E4XNode<'gc>];
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            ChildList::Owned(children) => children,
+            ChildList::Shared(children) => children,
+        }
+    }
 }
 
 impl<'gc> ChildCache<'gc> {
@@ -1678,7 +1699,7 @@ impl<'gc> E4XNode<'gc> {
     /// and over (`for (...) { list = table.Item; ... }`) gets the result of
     /// the previous lookup while no XML has changed since, instead of
     /// comparing every child's name again.
-    pub fn children_named(&self, mc: &Mutation<'gc>, name: &Multiname<'gc>) -> Vec<E4XNode<'gc>> {
+    pub fn children_named(&self, mc: &Mutation<'gc>, name: &Multiname<'gc>) -> ChildList<'gc> {
         let compute = || {
             if let E4XNodeKind::Element { children, .. } = &*self.kind() {
                 children
@@ -1696,14 +1717,14 @@ impl<'gc> E4XNode<'gc> {
             {
                 local_name
             }
-            _ => return compute(),
+            _ => return ChildList::Owned(compute()),
         };
         let generation = XML_GENERATION.load(Ordering::Relaxed);
         if let Some(cache) = &*self.0.child_cache.borrow()
             && cache.generation == generation
             && cache.is_for(local_name, name)
         {
-            return cache.children.clone();
+            return ChildList::Shared(Rc::clone(&cache.children));
         }
         let children = compute();
         // Small results are cheap to find again; only remember big scans.
@@ -1711,20 +1732,21 @@ impl<'gc> E4XNode<'gc> {
             E4XNodeKind::Element { children, .. } => children.len(),
             _ => 0,
         };
-        if scanned >= 64 {
-            *unlock!(Gc::write(mc, self.0), E4XNodeData, child_cache).borrow_mut() =
-                Some(ChildCache {
-                    generation,
-                    local_name,
-                    namespaces: name
-                        .namespace_set()
-                        .iter()
-                        .map(|ns| (ns.is_namespace(), ns.as_uri_opt()))
-                        .collect(),
-                    children: children.clone(),
-                });
+        if scanned < 64 {
+            return ChildList::Owned(children);
         }
-        children
+        let children = Rc::new(children);
+        *unlock!(Gc::write(mc, self.0), E4XNodeData, child_cache).borrow_mut() = Some(ChildCache {
+            generation,
+            local_name,
+            namespaces: name
+                .namespace_set()
+                .iter()
+                .map(|ns| (ns.is_namespace(), ns.as_uri_opt()))
+                .collect(),
+            children: Rc::clone(&children),
+        });
+        ChildList::Shared(children)
     }
 
     pub fn kind(&self) -> Ref<'_, E4XNodeKind<'gc>> {

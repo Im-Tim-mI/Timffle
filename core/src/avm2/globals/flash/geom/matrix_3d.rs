@@ -1137,18 +1137,28 @@ pub fn point_at<'gc>(
     let scale = [sx, sy, sz];
 
     // H = U * D^-1 (unit upper triangular), U = Q^T * L.
-    let u = |row: usize, col: usize| dot3(q[row], c[col]);
-    let h = |row: usize, col: usize| u(row, col) / scale[col];
-    // Sh = Q * H * Q^T, as a function (row, col) of the world axes.
-    let sh = |row: usize, col: usize| {
-        let mut sum = 0.0;
-        for i in 0..3 {
-            for j in i..3 {
-                sum += q[i][row] * h(i, j) * q[j][col];
-            }
+    // Timffle: H and Sh are computed once as 3x3 tables (the same operations in
+    // the same order as evaluating them per element, so the result is identical);
+    // evaluating them on demand redid the dot products for every output element.
+    let mut h = [[0.0f64; 3]; 3];
+    for (i, h_row) in h.iter_mut().enumerate() {
+        for (j, h_ij) in h_row.iter_mut().enumerate().skip(i) {
+            *h_ij = dot3(q[i], c[j]) / scale[j];
         }
-        sum
-    };
+    }
+    // Sh = Q * H * Q^T, indexed (row, col) in the world axes.
+    let mut sh = [[0.0f64; 3]; 3];
+    for (row, sh_row) in sh.iter_mut().enumerate() {
+        for (col, sh_rc) in sh_row.iter_mut().enumerate() {
+            let mut sum = 0.0;
+            for i in 0..3 {
+                for j in i..3 {
+                    sum += q[i][row] * h[i][j] * q[j][col];
+                }
+            }
+            *sh_rc = sum;
+        }
+    }
     // X = W * diag(sz, sy, sx) * A^T, columns are the images of the axes.
     let sigma = [sz, sy, sx];
     let x_col = |col: usize| -> V {
@@ -1166,7 +1176,7 @@ pub fn point_at<'gc>(
     for col in 0..3 {
         let x = x_col(col);
         for row in 0..3 {
-            result[col * 4 + row] = (0..3).map(|k| sh(row, k) * x[k]).sum::<f64>() as f32;
+            result[col * 4 + row] = (0..3).map(|k| sh[row][k] * x[k]).sum::<f64>() as f32;
         }
     }
     result[12] = raw[12];

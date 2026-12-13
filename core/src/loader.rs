@@ -283,9 +283,13 @@ impl<'gc> LoadManager<'gc> {
     /// `from_shumway/as3-loader/events/loader-events`); six Loaders mixing both cases
     /// came in an order no simple rule explains. Ruffle went by slot order.
     fn handles_latest_first(&self) -> Vec<LoaderHandle> {
-        let mut handles: Vec<_> = self.0.iter().map(|(h, l)| (l.seq, h)).collect();
-        handles.sort_unstable_by_key(|&(seq, _)| std::cmp::Reverse(seq));
-        handles.into_iter().map(|(_, h)| h).collect()
+        // Called twice per frame; with no loader alive it allocates nothing.
+        if self.0.is_empty() {
+            return Vec::new();
+        }
+        let mut handles: Vec<_> = self.0.keys().collect();
+        handles.sort_unstable_by_key(|&h| std::cmp::Reverse(self.0[h].seq));
+        handles
     }
 
     /// Remove a completed loader.

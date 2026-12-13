@@ -58,6 +58,9 @@ done
 for t in D21Matrix3DEdge:d21matrix3dedge D35Prec:d35prec D37Arith:d37arith D39DrawMatrix:d39drawmatrix; do
   ./build.sh "${t%%:*}" "${t##*:}"
 done
+# Timing probes (opt-2026-12 M1; no golden): Matrix3D.pointAt and repeated xml.child lookups.
+./build.sh M1PointAt m1pointat -swf-version 17
+./build.sh M1Xml m1xml -swf-version 17
 # Loader-timing probes (lt*, Haxe main + AS3 children): src/loadtime/build.sh (needs Java and playerglobal_import.abc)
 ./build.sh D63Stage3D d63stage3d -swf-version 33
 # Interactive (expected-interactive/, driven by drive_movement.py): MouseEvent.movementX/Y, Stage.mouseLock

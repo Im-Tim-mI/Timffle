@@ -1164,7 +1164,13 @@ impl Player {
         // stage, `movementX/Y` is the raw screen-pixel motion, `localX/Y` read 0
         // and `stage.mouseX/Y` is that motion in stage units; down/up/wheel read
         // 0). Absolute moves are ignored while locked, relative ones otherwise.
-        let mouse_locked = self.mutate_with_update_context(|context| context.stage.mouse_lock());
+        // (The view matrix is read in the same context; nothing runs in between.)
+        let (mouse_locked, inverse_view_matrix) = self.mutate_with_update_context(|context| {
+            (
+                context.stage.mouse_lock(),
+                context.stage.inverse_view_matrix(),
+            )
+        });
         let mut movement = None;
         let event = match event {
             PlayerEvent::MouseMoveRelative { dx, dy } => {
@@ -1198,8 +1204,6 @@ impl Player {
         | InputEvent::MouseDown { x, y, .. }
         | InputEvent::MouseUp { x, y, .. } = event
         {
-            let inverse_view_matrix =
-                self.mutate_with_update_context(|context| context.stage.inverse_view_matrix());
             if !mouse_locked {
                 self.mouse_position_stale = false;
             }
@@ -1540,13 +1544,16 @@ impl Player {
             // the object below a dragged object that has `mouseEnabled = false` (a
             // game where a dragged stick must touch a target); handlers see the new
             // position. Every other drag keeps the upstream order (move first).
-            let update_drag_after_pick =
-                self.mutate_with_update_context(Self::drag_pick_uses_previous_position);
-            if !update_drag_after_pick {
-                self.mutate_with_update_context(|context| {
+            // (One context for the drag decision, the drag move and the movement
+            // vector; each used to open its own.)
+            let update_drag_after_pick = self.mutate_with_update_context(|context| {
+                let update_drag_after_pick = Self::drag_pick_uses_previous_position(context);
+                if !update_drag_after_pick {
                     Self::update_drag(context);
-                });
-            }
+                }
+                context.mouse_data.movement = movement;
+                update_drag_after_pick
+            });
 
             let is_mouse_moved = if mouse_locked {
                 movement.is_some_and(|(dx, dy)| dx != 0.0 || dy != 0.0)
@@ -1554,26 +1561,30 @@ impl Player {
                 prev_mouse_position != self.mouse_position
             };
 
-            self.mutate_with_update_context(|context| context.mouse_data.movement = movement);
             // This fires button rollover/press events, which should run after the above mouseMove events.
             let mouse_state_changed = self.update_mouse_state(
                 changed_mouse_buttons,
                 is_mouse_moved,
                 update_drag_after_pick,
+                mouse_locked,
                 &mut player_event_handled,
             );
-            self.mutate_with_update_context(|context| context.mouse_data.movement = None);
+            let locked_now = self.mutate_with_update_context(|context| {
+                context.mouse_data.movement = None;
+                context.stage.mouse_lock()
+            });
             if mouse_state_changed {
                 self.needs_render = true;
             }
             // Timffle: a handler of this event locked the mouse; Flash Player 32
             // sends mouseOut/rollOut to the object under the pointer right away.
             if !mouse_locked
-                && self.mouse_lock()
+                && locked_now
                 && self.update_mouse_state(
                     EnumSet::empty(),
                     false,
                     false,
+                    locked_now,
                     &mut player_event_handled,
                 )
             {
@@ -1611,6 +1622,7 @@ impl Player {
                 changed_mouse_buttons,
                 true,
                 false,
+                mouse_locked,
                 &mut player_event_handled,
             )
         {
@@ -1753,13 +1765,14 @@ impl Player {
         changed_mouse_buttons: EnumSet<MouseButton>,
         is_mouse_moved: bool,
         update_drag_after_pick: bool,
+        mouse_locked: bool,
         player_event_handled: &mut bool,
     ) -> bool {
         let mut new_cursor = self.mouse_cursor;
         let mut mouse_cursor_needs_check = self.mouse_cursor_needs_check;
         // Timffle: a locked mouse points at nothing (Flash Player 32: the object
         // under the pointer gets mouseOut/rollOut and later events target the stage).
-        let mouse_locked = self.mutate_with_update_context(|context| context.stage.mouse_lock());
+        // `mouse_locked` is `Stage.mouseLock` as the caller just read it.
         if mouse_locked {
             self.mouse_position_stale = true;
         }
@@ -2763,10 +2776,11 @@ impl Player {
         });
 
         // Update mouse state (check for new hovered button, etc.)
-        self.mutate_with_update_context(|context| {
+        let mouse_locked = self.mutate_with_update_context(|context| {
             Self::update_drag(context);
+            context.stage.mouse_lock()
         });
-        self.update_mouse_state(EnumSet::empty(), false, false, &mut false);
+        self.update_mouse_state(EnumSet::empty(), false, false, mouse_locked, &mut false);
 
         // GC
         let full = std::mem::take(&mut self.full_gc_requested);
