@@ -11,10 +11,15 @@ import flash.utils.ByteArray;
  * ByteArray sizes, sampler mip filter names, render-to-texture antiAlias, driverInfo. */
 class D63Stage3D {
 	static var ctx:Context3D;
-	static var steps:Array<{label:String, fn:Void->String}> = [];
+	static var steps:Array<{label:String, fn:Void->String, wait:Bool}> = [];
+	// Set while a `wait` step is running or waiting: the recreated-context event
+	// continues the step list instead of the timer (Flash dispatches it in the next
+	// frame; the timer must not race it).
+	static var recreateContinue:Null<Void->Void> = null;
+	static var recreatedEarly = false;
 
-	static function add(label:String, fn:Void->String)
-		steps.push({label: label, fn: fn});
+	static function add(label:String, fn:Void->String, wait = false)
+		steps.push({label: label, fn: fn, wait: wait});
 
 	static function errs(e:flash.errors.Error):String
 		return "Error#" + e.errorID + " " + e.name;
@@ -33,6 +38,13 @@ class D63Stage3D {
 		s3d.addEventListener(Event.CONTEXT3D_CREATE, function(_) {
 			if (ctx != null) {
 				H.log("context recreated");
+				if (recreateContinue != null) {
+					var f = recreateContinue;
+					recreateContinue = null;
+					f();
+				} else {
+					recreatedEarly = true;
+				}
 				return;
 			}
 			ctx = s3d.context3D;
@@ -176,10 +188,12 @@ class D63Stage3D {
 				ctx.configureBackBuffer(64, 64, 0, true);
 				return out.join(" | ");
 			});
+			// dispose() (recreate=true) brings a new context: wait for its context3DCreate
+			// before the next step so the event's position in the log is deterministic.
 			add("dispose then driverInfo", function() {
 				ctx.dispose();
 				return ctx.driverInfo;
-			});
+			}, true);
 			add("after dispose createTexture", function() { ctx.createTexture(4, 4, cast "bgra", false); return "ok"; });
 			run(0);
 		});
@@ -236,13 +250,28 @@ class D63Stage3D {
 		haxe.Timer.delay(function() {
 			var st = steps[i];
 			var r = "";
+			recreatedEarly = false;
 			try {
 				r = st.fn();
 			} catch (e:flash.errors.Error) {
 				r = "THREW " + errs(e);
 			}
 			H.log(st.label + ": " + r);
-			run(i + 1);
+			if (!st.wait || recreatedEarly) {
+				run(i + 1);
+				return;
+			}
+			var timeout = haxe.Timer.delay(function() {
+				if (recreateContinue == null)
+					return;
+				recreateContinue = null;
+				H.log("context recreated: TIMEOUT (no context3DCreate within 3 s)");
+				run(i + 1);
+			}, 3000);
+			recreateContinue = function() {
+				timeout.stop();
+				run(i + 1);
+			};
 		}, 20);
 	}
 }
