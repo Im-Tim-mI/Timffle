@@ -26,7 +26,7 @@
 | Linux ARM64 | `timffle-helper-linux-arm64.tar.gz` | 同上 | 同上 |
 | （每個 release 另有） | `SHA256SUMS.txt`、`LICENSES.txt` | 文字檔 | 比對雜湊、授權檔 |
 
-這些檔案**和發行 ZIP 的 `helper/bin/<平台>/` 裡的小幫手是逐位元組相同的程式**（同一個 `build.sh`、同樣的 `-trimpath -buildvcs=false -ldflags='-s -w'`），只是外面包法不同。小幫手從 1.3.0 起，**不帶任何引數直接執行**（雙擊）就是互動式安裝：印出說明、替目前使用者安裝、停下來等 Enter（只在有終端機時等，所以不會卡住自動化的環境）。Chrome 呼叫小幫手時一定帶著呼叫者的 origin 當第一個引數，所以這個新入口不可能由網頁或 Chrome 觸發；`--install`、`--uninstall`、`--version` 與其他情形都和以前一樣。要移除：對下載的檔案加上 `--uninstall` 再執行一次（Windows 不能用已安裝的那份移除自己，所以要用下載的那份）。
+這些檔案**和發行 ZIP 的 `helper/bin/<平台>/` 裡的小幫手是逐位元組相同的程式**（同一個 `build.sh`、同樣的 `-trimpath -buildvcs=false -ldflags='-s -w'`），只是外面包法不同。小幫手從 1.3.0 起，**不帶任何引數直接執行**（雙擊）就是互動式安裝：印出說明、替目前使用者安裝、停下來等 Enter（只在有終端機時等，所以不會卡住自動化的環境）。Chrome 呼叫小幫手時一定帶著呼叫者的 origin 當第一個引數，所以這個新入口不可能由網頁或 Chrome 觸發；`--install`、`--uninstall`、`--version` 與其他情形都和以前一樣。要移除：對下載的檔案加上 `--uninstall` 再執行一次（Windows 不能用已安裝的那份移除自己，所以要用下載的那份）。小幫手從 1.5.0 起，hello 回覆帶 `mux` 能力：同一個網站的多條連線共用一個小幫手程序（[`PROTOCOL.md` §7](PROTOCOL.md)）；1.3.0–1.4.1 仍是每條連線一個程序，新舊搭配都能用，所以更新是選擇性的。
 
 為什麼不是單一格式：瀏覽器下載的檔案沒有可執行權限，所以 macOS 與 Linux 需要壓縮檔來保留它；Windows 的 `.exe` 本身就能雙擊。檔案沒有簽章：Windows 會出現 SmartScreen 的警告，macOS 會被 Gatekeeper 擋下（要到「系統設定」→「隱私權與安全性」按「仍要打開」）；這一點與發行 ZIP 裡的小幫手相同，沒有辦法在不付費取得簽章的情形下解決。
 
