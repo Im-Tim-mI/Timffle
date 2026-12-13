@@ -3,13 +3,17 @@ use crate::globals::Globals;
 use fnv::FnvHashMap;
 use std::fmt::{Debug, Formatter};
 use std::ops::Deref;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 /// Decides whether a buffer that is given back may be kept for reuse.
 type KeepFilter<Description> = fn(&Description) -> bool;
 
 struct PoolInner<Type, Description> {
-    available: Mutex<Vec<(Type, Description)>>,
+    /// Kept buffers with the [`Self::now`] value at which each was given back.
+    available: Mutex<Vec<(Type, Description, u64)>>,
+    /// Timffle: the current age stamp (see [`BufferPool::evict_unused_since`]).
+    now: AtomicU64,
     /// Buffers rejected by this filter are dropped instead of being kept.
     keep: Option<KeepFilter<Description>>,
     /// At most this many buffers are kept for reuse; more are dropped.
@@ -17,10 +21,25 @@ struct PoolInner<Type, Description> {
 }
 type Constructor<Type, Description> = Box<dyn Fn(&Descriptors, &Description) -> Type>;
 
+/// Timffle: a pooled texture (or a whole size class) that no frame has asked
+/// for during this many frames is released. Upstream keeps every texture the
+/// pool ever handed out for as long as the pool lives, so a long session that
+/// passes through many blend/filter sizes only ever grows.
+const TEXTURE_KEEP_FRAMES: u64 = 120;
+
 #[derive(Debug, Default)]
 pub struct TexturePool {
-    pools: FnvHashMap<TextureKey, BufferPool<(wgpu::Texture, wgpu::TextureView), AlwaysCompatible>>,
+    pools: FnvHashMap<TextureKey, PooledTextures>,
     globals_cache: FnvHashMap<GlobalsKey, Arc<Globals>>,
+    /// Timffle: frames seen by [`Self::end_frame`].
+    frame: u64,
+}
+
+#[derive(Debug)]
+struct PooledTextures {
+    pool: BufferPool<(wgpu::Texture, wgpu::TextureView), AlwaysCompatible>,
+    /// Timffle: the frame in which this size class was last asked for.
+    last_used: u64,
 }
 
 impl TexturePool {
@@ -42,7 +61,8 @@ impl TexturePool {
             format,
             sample_count,
         };
-        let pool = self.pools.entry(key).or_insert_with(|| {
+        let frame = self.frame;
+        let pooled = self.pools.entry(key).or_insert_with(|| {
             let label = if cfg!(feature = "render_debug_labels") {
                 use std::sync::atomic::{AtomicU32, Ordering};
                 static ID_COUNT: AtomicU32 = AtomicU32::new(0);
@@ -51,7 +71,7 @@ impl TexturePool {
             } else {
                 None
             };
-            BufferPool::new(Box::new(move |descriptors, _description| {
+            let pool = BufferPool::new(Box::new(move |descriptors, _description| {
                 let texture = descriptors.device.create_texture(&wgpu::TextureDescriptor {
                     label: label.as_deref(),
                     size,
@@ -64,9 +84,38 @@ impl TexturePool {
                 });
                 let view = texture.create_view(&Default::default());
                 (texture, view)
-            }))
+            }));
+            pool.set_now(frame);
+            PooledTextures {
+                pool,
+                last_used: frame,
+            }
         });
-        pool.take(descriptors, AlwaysCompatible)
+        pooled.last_used = frame;
+        pooled.pool.take(descriptors, AlwaysCompatible)
+    }
+
+    /// Timffle: call once per presented frame. Releases pooled textures that
+    /// have not been used for [`TEXTURE_KEEP_FRAMES`] frames, and forgets
+    /// size classes nothing asked for in that time. Textures still in use are
+    /// not affected; one given back after its class was forgotten is dropped.
+    pub fn end_frame(&mut self) {
+        self.frame += 1;
+        let frame = self.frame;
+        let cutoff = frame.checked_sub(TEXTURE_KEEP_FRAMES);
+        self.pools.retain(|_, pooled| {
+            pooled.pool.set_now(frame);
+            let Some(cutoff) = cutoff else {
+                return true;
+            };
+            pooled.pool.evict_unused_since(cutoff);
+            pooled.last_used > cutoff || pooled.pool.available_count() > 0
+        });
+    }
+
+    /// Timffle: how many textures are kept for reuse right now (for tests).
+    pub fn pooled_texture_count(&self) -> usize {
+        self.pools.values().map(|p| p.pool.available_count()).sum()
     }
 
     pub fn get_globals(
@@ -156,6 +205,7 @@ impl<Type, Description: BufferDescription> BufferPool<Type, Description> {
         Self {
             available: Arc::new(PoolInner {
                 available: Mutex::new(vec![]),
+                now: AtomicU64::new(0),
                 keep,
                 max_available,
             }),
@@ -187,7 +237,8 @@ impl<Type, Description: BufferDescription> BufferPool<Type, Description> {
         }
 
         let (item, used_description) = if let Some((_, best)) = best {
-            guard.swap_remove(best)
+            let (item, description, _) = guard.swap_remove(best);
+            (item, description)
         } else {
             let item = (self.constructor)(descriptors, &description);
             (item, description)
@@ -197,6 +248,33 @@ impl<Type, Description: BufferDescription> BufferPool<Type, Description> {
             description: used_description,
             pool: Arc::downgrade(&self.available),
         }
+    }
+}
+
+impl<Type, Description: BufferDescription> BufferPool<Type, Description> {
+    /// Timffle: buffers given back from now on carry the age stamp `now`.
+    pub fn set_now(&self, now: u64) {
+        self.available.now.store(now, Ordering::Relaxed);
+    }
+
+    /// Timffle: drops every kept buffer that was given back at or before the
+    /// age stamp `cutoff`.
+    pub fn evict_unused_since(&self, cutoff: u64) {
+        let mut available = self
+            .available
+            .available
+            .lock()
+            .expect("Should not be able to lock recursively");
+        available.retain(|(_, _, stamp)| *stamp > cutoff);
+    }
+
+    /// Timffle: how many buffers are kept for reuse right now.
+    pub fn available_count(&self) -> usize {
+        self.available
+            .available
+            .lock()
+            .expect("Should not be able to lock recursively")
+            .len()
     }
 }
 
@@ -228,7 +306,8 @@ impl<Type, Description: BufferDescription> Drop for PoolEntry<Type, Description>
                 .lock()
                 .expect("Should not be able to lock recursively");
             if available.len() < pool.max_available {
-                available.push((item, self.description.clone()));
+                let now = pool.now.load(Ordering::Relaxed);
+                available.push((item, self.description.clone(), now));
             }
         }
     }
@@ -268,7 +347,7 @@ mod tests {
 
     fn kept(pool: &BufferPool<u32, Size>) -> Vec<u32> {
         let available = pool.available.available.lock().unwrap();
-        available.iter().map(|(item, _)| *item).collect()
+        available.iter().map(|(item, _, _)| *item).collect()
     }
 
     #[test]
@@ -289,5 +368,36 @@ mod tests {
         give_back(&pool, 3, 10);
         give_back(&pool, 4, 10);
         assert_eq!(kept(&pool), vec![2, 3]);
+    }
+
+    #[test]
+    fn unused_buffers_are_evicted_by_age() {
+        let pool = BufferPool::<u32, Size>::new(Box::new(|_, _| 0));
+        give_back(&pool, 1, 10); // stamp 0
+        pool.set_now(1);
+        pool.evict_unused_since(0);
+        assert_eq!(kept(&pool), vec![]);
+        give_back(&pool, 2, 10); // stamp 1
+        pool.set_now(2);
+        pool.evict_unused_since(0);
+        assert_eq!(kept(&pool), vec![2]);
+        give_back(&pool, 3, 10); // stamp 2
+        pool.set_now(3);
+        pool.evict_unused_since(1);
+        assert_eq!(kept(&pool), vec![3]);
+        // A buffer given back later carries the newer stamp.
+        let entry = PoolEntry {
+            item: Some(4),
+            description: Size(10),
+            pool: Arc::downgrade(&pool.available),
+        };
+        pool.set_now(10);
+        pool.evict_unused_since(9);
+        assert_eq!(kept(&pool), vec![]);
+        drop(entry); // stamp 10
+        pool.evict_unused_since(9);
+        assert_eq!(kept(&pool), vec![4]);
+        pool.evict_unused_since(10);
+        assert_eq!(pool.available_count(), 0);
     }
 }
