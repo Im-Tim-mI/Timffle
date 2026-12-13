@@ -2777,6 +2777,21 @@ impl Player {
         rval
     }
 
+    /// Timffle: `update` without the per-call bookkeeping that `run_frame` repeats
+    /// anyway (drag update, hover pick, collection step): runs `func` and the
+    /// actions it queued. For steps that arrive many times between two frames,
+    /// such as the chunks of a `URLStream` download.
+    pub fn update_light<F, R>(&mut self, func: F) -> R
+    where
+        F: for<'gc> FnOnce(&mut UpdateContext<'gc>) -> R,
+    {
+        self.mutate_with_update_context(|context| {
+            let rval = func(context);
+            Self::run_actions(context);
+            rval
+        })
+    }
+
     /// Run a complete collection cycle now: finish the current one if there is
     /// one, then mark, finalize and sweep a new one. Everything unreachable at
     /// this point, including the libraries of unreferenced movies, is freed
@@ -4023,4 +4038,65 @@ pub enum PlayerMode {
 
     /// Represents the debug version of Flash Player, i.e. flashplayerdebugger.
     Debug,
+}
+
+#[cfg(test)]
+mod timffle_update_bench {
+    //! Timffle (opt-2026-12 S2): cost of the per-call bookkeeping that `Player::update`
+    //! repeats and `update_light` leaves to the frame. `S2_SCENE_SWF=<swf>
+    //! cargo test --release -p ruffle_core timffle_update_bench -- --ignored --nocapture`.
+    use super::*;
+
+    #[test]
+    #[ignore]
+    fn update_vs_update_light() {
+        let Ok(path) = std::env::var("S2_SCENE_SWF") else {
+            eprintln!("S2_SCENE_SWF not set; skipping");
+            return;
+        };
+        let data = std::fs::read(&path).expect("scene swf");
+        let movie = SwfMovieData::from_data(&data, "file:///s2scene.swf".into(), None, None)
+            .expect("parse scene swf");
+        let player = PlayerBuilder::new()
+            .with_movie(movie)
+            .with_viewport_dimensions(400, 300, 1.0)
+            .build();
+        let mut player = player.lock().unwrap();
+        while !player.preload(&mut ExecutionLimit::exhausted()) {}
+        for _ in 0..3 {
+            player.run_frame();
+        }
+        let children = player.mutate_with_update_context(|context| {
+            context.stage.root_clip().map_or(0, |root| {
+                root.as_container().map_or(0, |c| c.num_children())
+            })
+        });
+        // Mouse on the stage over a non-interactive shape: nothing is "hovered", so
+        // every `update` re-picks the whole display list (the common game case).
+        player.set_mouse_in_stage(true);
+        player.handle_event(PlayerEvent::MouseMove { x: 101.0, y: 100.0 });
+
+        let n = 2000;
+        for _ in 0..50 {
+            player.update(|_| ());
+            player.update_light(|_| ());
+        }
+        let t = Instant::now();
+        for _ in 0..n {
+            player.update(|_| ());
+        }
+        let full = t.elapsed();
+        let t = Instant::now();
+        for _ in 0..n {
+            player.update_light(|_| ());
+        }
+        let light = t.elapsed();
+        println!(
+            "scene children={children}; {n} calls: update {:?} ({:.1} us each), update_light {:?} ({:.2} us each)",
+            full,
+            full.as_secs_f64() * 1e6 / n as f64,
+            light,
+            light.as_secs_f64() * 1e6 / n as f64
+        );
+    }
 }

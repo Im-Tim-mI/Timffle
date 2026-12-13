@@ -1720,7 +1720,12 @@ pub fn load_url_stream<'gc>(
         let mut bytes_loaded = 0;
         loop {
             let chunk = response.next_chunk().await;
-            let keep_going = player.lock().unwrap().update(|uc| {
+            // Timffle: Flash Player 32 fires one `progress` per chunk it read, up to
+            // several hundred between two frames (difftest `s2urlstream`), so each
+            // chunk is still delivered as it arrives; but the hover pick, drag update
+            // and collection step of `Player::update` are not repeated per chunk —
+            // the next frame does them once.
+            let keep_going = player.lock().unwrap().update_light(|uc| {
                 let target = Avm2Object::from(target.fetch(uc));
                 if !is_current(target, generation) {
                     return false;
