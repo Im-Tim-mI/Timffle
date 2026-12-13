@@ -66,6 +66,9 @@ done
 
 # Mouse.hide()/show() with an animated registered cursor (opt-2026-12 C2; golden from real Flash 32)
 ./build.sh C2CursorHide c2cursor_hide -swf-version 17
+# getPixel/getPixels right after BitmapData.draw (CPU readback of GPU-drawn pixels); golden from Flash 32.
+./build.sh R2ReadbackPixels r2readback -swf-version 17
+
 # NetStream buffer stats on progressive FLV downloads (opt-2026-12 S1; golden from real Flash 32).
 # The FLVs are copies of the regression-test videos (bin/ is not in git).
 cp ../../tests/tests/swfs/avm2/netstream_seek_flv/test_video.flv bin/s1buffer.flv

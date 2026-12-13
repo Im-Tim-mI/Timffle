@@ -12,21 +12,23 @@
 //! `transferToImageBitmap()`, and the bitmap drawn into a 2D canvas and read
 //! with `getImageData()`. That gives 8-bit RGB with alpha forced to 1 (the
 //! canvas is opaque), so `readback.wgsl` writes the texture's raw bytes three
-//! per pass into the RGB channels, and this module reassembles them. The
-//! result is bit-identical to a buffer readback: two passes for 8-bit
-//! textures (RGB, then alpha), six for `Rgba32Float` (PixelBender output).
+//! per canvas pixel into the RGB channels, spreading one texel over adjacent
+//! canvas columns (two for 8-bit textures: RGB then alpha; six for
+//! `Rgba32Float`, PixelBender output), and `readback_layout` reassembles
+//! them. One pass on a canvas a few times as wide as the region, so one
+//! configure / draw / present / `transferToImageBitmap` / `getImageData`
+//! round trip per read; the result is bit-identical to a buffer readback.
+//! Only a region too wide for the device's texture limit takes more passes.
 //!
 //! Only used when `Descriptors::backend` is `BrowserWebGpu`; the WebGL and
 //! native paths keep the buffer readback.
 
 use crate::backend::ActiveFrame;
 use crate::descriptors::Descriptors;
+use crate::readback_layout::{gather, passes, texel_kind, Params, Pass};
 use ruffle_render::bitmap::PixelRegion;
 use std::sync::Mutex;
 use wasm_bindgen::{JsCast, JsValue};
-
-/// Bytes of a texel each pass can carry (the R, G and B channels).
-const BYTES_PER_PASS: u32 = 3;
 
 struct PassCanvas {
     canvas: web_sys::OffscreenCanvas,
@@ -57,26 +59,6 @@ impl std::fmt::Debug for WebGpuReadbackSlot {
     }
 }
 
-#[repr(C)]
-#[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
-struct Params {
-    origin: [i32; 2],
-    pass_index: u32,
-    float_texels: u32,
-}
-
-/// How a texture format's texels are turned into bytes by `readback.wgsl`:
-/// the formats the player reads back (bitmaps, PixelBender targets).
-fn texel_kind(format: wgpu::TextureFormat) -> Option<(u32, bool)> {
-    use wgpu::TextureFormat::{R32Float, Rg32Float, Rgba8Unorm, Rgba32Float};
-    let bytes_per_texel = format.block_copy_size(None)?;
-    match format {
-        Rgba8Unorm => Some((bytes_per_texel, false)),
-        R32Float | Rg32Float | Rgba32Float => Some((bytes_per_texel, true)),
-        _ => None,
-    }
-}
-
 /// Reads `region` of `texture` synchronously. Returns the raw texel bytes,
 /// `region.width() * bytes_per_texel` per row with no padding, together with
 /// that row stride; `None` when the format is not supported or the browser
@@ -93,7 +75,11 @@ pub fn read_texture(
         return Some((Vec::new(), 0));
     }
     let (bytes_per_texel, float_texels) = texel_kind(texture.format())?;
-    let pass_count = bytes_per_texel.div_ceil(BYTES_PER_PASS);
+    let layout = passes(
+        bytes_per_texel,
+        width,
+        descriptors.limits.max_texture_dimension_2d,
+    );
 
     let mut slot = descriptors
         .webgpu_readback
@@ -116,7 +102,7 @@ pub fn read_texture(
             frame,
             texture,
             region,
-            pass_count,
+            &layout,
             bytes_per_texel,
             float_texels,
         )
@@ -276,25 +262,25 @@ impl WebGpuReadback {
         frame: &mut ActiveFrame,
         texture: &wgpu::Texture,
         region: PixelRegion,
-        pass_count: u32,
+        layout: &[Pass],
         bytes_per_texel: u32,
         float_texels: bool,
     ) -> Result<Vec<u8>, JsValue> {
         let (width, height) = (region.width(), region.height());
-        self.ensure_passes(descriptors, pass_count as usize)?;
+        self.ensure_passes(descriptors, layout.len())?;
 
         let source_view = texture.create_view(&Default::default());
-        let mut frames = Vec::with_capacity(pass_count as usize);
-        for pass_index in 0..pass_count {
-            let pass = &mut self.passes[pass_index as usize];
-            if pass.size != (width, height) {
-                pass.surface.configure(
+        let mut frames = Vec::with_capacity(layout.len());
+        for (pass, canvas) in layout.iter().zip(&mut self.passes) {
+            let canvas_width = width * pass.columns;
+            if canvas.size != (canvas_width, height) {
+                canvas.surface.configure(
                     &descriptors.device,
                     &wgpu::SurfaceConfiguration {
                         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                         format: self.canvas_format,
                         color_space: Default::default(),
-                        width,
+                        width: canvas_width,
                         height,
                         present_mode: wgpu::PresentMode::Fifo,
                         desired_maximum_frame_latency: 1,
@@ -302,15 +288,17 @@ impl WebGpuReadback {
                         view_formats: vec![],
                     },
                 );
-                pass.size = (width, height);
+                canvas.size = (canvas_width, height);
             }
             descriptors.queue.write_buffer(
-                &pass.uniforms,
+                &canvas.uniforms,
                 0,
                 bytemuck::bytes_of(&Params {
                     origin: [region.x_min as i32, region.y_min as i32],
-                    pass_index,
+                    columns: pass.columns,
+                    first_group: pass.first_group,
                     float_texels: float_texels as u32,
+                    _padding: [0; 3],
                 }),
             );
             let bind_group = descriptors
@@ -325,11 +313,11 @@ impl WebGpuReadback {
                         },
                         wgpu::BindGroupEntry {
                             binding: 1,
-                            resource: pass.uniforms.as_entire_binding(),
+                            resource: canvas.uniforms.as_entire_binding(),
                         },
                     ],
                 });
-            let surface_texture = match pass.surface.get_current_texture() {
+            let surface_texture = match canvas.surface.get_current_texture() {
                 wgpu::CurrentSurfaceTexture::Success(texture)
                 | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => texture,
                 state => {
@@ -373,17 +361,16 @@ impl WebGpuReadback {
             descriptors.queue.present(surface_texture);
         }
 
-        if self.scratch_size != (width, height) {
-            self.scratch.set_width(width);
-            self.scratch.set_height(height);
-            self.scratch_size = (width, height);
-        }
-
         let texel_count = (width * height) as usize;
         let mut out = vec![0u8; texel_count * bytes_per_texel as usize];
-        for pass_index in 0..pass_count {
-            let pass = &self.passes[pass_index as usize];
-            let bitmap = pass.canvas.transfer_to_image_bitmap()?;
+        for (pass, canvas) in layout.iter().zip(&self.passes) {
+            let canvas_width = width * pass.columns;
+            if self.scratch_size != (canvas_width, height) {
+                self.scratch.set_width(canvas_width);
+                self.scratch.set_height(height);
+                self.scratch_size = (canvas_width, height);
+            }
+            let bitmap = canvas.canvas.transfer_to_image_bitmap()?;
             let drawn = self
                 .scratch_context
                 .draw_image_with_image_bitmap(&bitmap, 0.0, 0.0);
@@ -391,20 +378,13 @@ impl WebGpuReadback {
             drawn?;
             let data = self
                 .scratch_context
-                .get_image_data(0, 0, width as i32, height as i32)?
+                .get_image_data(0, 0, canvas_width as i32, height as i32)?
                 .data()
                 .0;
-            if data.len() < texel_count * 4 {
+            if data.len() < texel_count * pass.columns as usize * 4 {
                 return Err(JsValue::from_str("getImageData returned too few bytes"));
             }
-            let first_byte = (pass_index * BYTES_PER_PASS) as usize;
-            let bytes_this_pass =
-                (bytes_per_texel as usize - first_byte).min(BYTES_PER_PASS as usize);
-            for texel in 0..texel_count {
-                let src = &data[texel * 4..texel * 4 + bytes_this_pass];
-                let dst_start = texel * bytes_per_texel as usize + first_byte;
-                out[dst_start..dst_start + bytes_this_pass].copy_from_slice(src);
-            }
+            gather(&mut out, &data, bytes_per_texel, *pass);
         }
         Ok(out)
     }

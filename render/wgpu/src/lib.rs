@@ -48,6 +48,7 @@ pub use dynamic_transforms::set_max_vertex_uniform_vectors;
 mod filters;
 mod layouts;
 mod mesh;
+pub mod readback_layout;
 mod shaders;
 mod surface;
 #[cfg(target_family = "wasm")]

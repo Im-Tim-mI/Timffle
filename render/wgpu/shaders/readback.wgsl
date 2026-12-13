@@ -4,16 +4,23 @@
 /// `OffscreenCanvas` can be snapshotted synchronously
 /// (`transferToImageBitmap` + 2D `getImageData`). That path only gives
 /// 8-bit RGB with alpha forced to 1, so the texture's raw bytes are written
-/// three per pass into the RGB channels of an opaque canvas: pass `p` writes
-/// bytes `3p`, `3p + 1`, `3p + 2` of every texel. 8-bit formats need two
-/// passes (RGB, then alpha), 32-bit float formats bit-cast each channel and
-/// need up to six. The CPU side reassembles the bytes.
+/// three per canvas pixel into the RGB channels of an opaque canvas. One
+/// texel spans `columns` adjacent canvas pixels: canvas pixel `x` shows texel
+/// `x / columns`, and its column `c = x % columns` carries bytes
+/// `3 (first_group + c)`, `+ 1`, `+ 2` of that texel. An 8-bit texel fits in
+/// two columns (RGB, then alpha), a 32-bit float texel (IEEE-754 bits,
+/// little-endian) in up to six, so a region normally needs a single pass on a
+/// canvas `columns` times as wide; `first_group` only moves when a region is
+/// too wide for the device and is read in several passes. The CPU side
+/// reassembles the bytes.
 
 struct Params {
     /// Top-left texel of the region being read.
     origin: vec2<i32>,
-    /// Which group of three bytes this pass writes.
-    pass_index: u32,
+    /// Canvas pixels per texel in this pass.
+    columns: u32,
+    /// Byte group (of three) written by the first column.
+    first_group: u32,
     /// 0: 8-bit unorm texels (bytes = round(channel * 255));
     /// 1: 32-bit float texels (bytes = the IEEE-754 bits, little-endian).
     float_texels: u32,
@@ -47,10 +54,12 @@ fn texel_byte(texel: vec4<f32>, index: u32) -> u32 {
 
 @fragment
 fn main_fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    let texel = textureLoad(source, vec2<i32>(in.position.xy) + params.origin, 0);
-    let first = params.pass_index * 3u;
+    let pixel = vec2<u32>(in.position.xy);
+    let texel_pos = vec2<i32>(i32(pixel.x / params.columns), i32(pixel.y)) + params.origin;
+    let texel = textureLoad(source, texel_pos, 0);
+    let first = (params.first_group + pixel.x % params.columns) * 3u;
     return vec4<f32>(
-        f32(texel_byte(texel, first)) / 255.0,
+        f32(texel_byte(texel, min(first, 15u))) / 255.0,
         f32(texel_byte(texel, min(first + 1u, 15u))) / 255.0,
         f32(texel_byte(texel, min(first + 2u, 15u))) / 255.0,
         1.0,
