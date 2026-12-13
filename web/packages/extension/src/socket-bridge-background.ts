@@ -1,4 +1,4 @@
-/** One authorized content port per native process. No payloads are logged. */
+/** One authorized content port per socket; the helper is one process per socket, or one per website origin (socket-bridge-link.ts). No payloads are logged. */
 import {
     createHelperPromptManager,
     createToldDocuments,
@@ -53,6 +53,8 @@ import {
     isSendRequest,
 } from "./socket-bridge-protocol";
 import type { HelperStatus, OpenRequest } from "./socket-bridge-protocol";
+import { createHelperLinks } from "./socket-bridge-link";
+import type { Link, LinkEvents } from "./socket-bridge-link";
 import {
     MIN_LAN_HELPER_VERSION,
     isLanDestination,
@@ -241,9 +243,11 @@ function handleSocketPort(
     helperProblem: (code: string, minVersion?: string) => void,
     /** The private address the frame is served from (lanHostOf of the browser's sender origin): the helper may connect back to it. */
     lan: string | undefined,
+    /** Timffle: reaches the helper for this socket's origin: a process of its own, or a sid on the one its origin shares. */
+    connectLink: (events: LinkEvents) => Link,
 ): SocketHandle {
     const abort = new AbortController();
-    let native: chrome.runtime.Port | null = null;
+    let link: Link | null = null;
     let helperVersion: string | undefined;
     let state:
         | "idle"
@@ -281,8 +285,8 @@ function handleSocketPort(
                 /* Navigated away. */
             }
         }
-        // Disconnect cancels DNS/connect/blocked IO as well as idle sockets.
-        disconnect(native);
+        // Ends the helper side too: its process, or its connection on the shared one.
+        link?.release();
         disconnect(page);
     };
     const fail = (code: string, minVersion?: string) =>
@@ -298,9 +302,9 @@ function handleSocketPort(
             finish();
         }
     };
-    const toNative = (message: unknown) => {
+    const toNative = (message: Record<string, unknown>) => {
         try {
-            native?.postMessage(message);
+            link?.send(message);
         } catch {
             fail("helper_failed");
         }
@@ -319,43 +323,17 @@ function handleSocketPort(
     const connectHelper = (open: OpenRequest) => {
         state = "hello";
         arm(HELLO_TIMEOUT_MS, "helper_timeout");
-        try {
-            native = browser.runtime.connectNative(NATIVE_HOST_NAME);
-        } catch {
-            fail("helper_missing");
-            return;
-        }
-        native.onMessage.addListener((reply: unknown) => {
-            if (state === "done") {
-                return;
-            }
-            if (!isHelperReply(reply)) {
-                fail(state === "hello" ? "helper_incompatible" : "invalid");
-                return;
-            }
-            // A protocol 2 helper always answers hello; an older one may reject it.
-            if (reply.type === "error") {
-                if (state === "hello") {
-                    fail("helper_incompatible");
-                } else if (
-                    state === "connecting" &&
-                    refusedAsOutdated(open.host, reply.code)
-                ) {
-                    // It says hello like a new one: only its version tells the new one apart.
-                    fail("helper_incompatible", MIN_LAN_HELPER_VERSION);
-                } else {
-                    fail(reply.code);
-                }
-                return;
-            }
-            if (state === "hello") {
-                if (reply.type !== "hello" || !isCompatibleHello(reply)) {
-                    fail("helper_incompatible");
+        let retried = false;
+        const events: LinkEvents = {
+            ready(version) {
+                if (state !== "hello" && state !== "connecting") {
                     return;
                 }
-                helperVersion = reply.version;
-                state = "connecting";
-                arm(STALL_TIMEOUT_MS, "connect_timeout");
+                helperVersion = version;
+                if (state === "hello") {
+                    state = "connecting";
+                    arm(STALL_TIMEOUT_MS, "connect_timeout");
+                }
                 // Only the host and port of the page's request: no page property is
                 // forwarded. lanHost comes from the browser's sender, and the helper
                 // checks it again.
@@ -365,61 +343,100 @@ function handleSocketPort(
                     port: open.port,
                     ...(lan === undefined ? {} : { lanHost: lan }),
                 });
-                return;
-            }
-            switch (reply.type) {
-                case "opened":
-                    if (state !== "connecting") {
-                        fail("invalid");
-                        return;
-                    }
-                    clearTimeout(phaseTimer);
-                    state = "open";
-                    toPage({ type: "opened" });
+            },
+            incompatible() {
+                fail("helper_incompatible");
+            },
+            reply(reply) {
+                if (state === "done") {
                     return;
-                case "sent":
-                    if ((state !== "open" && state !== "closing") || !sending) {
-                        fail("invalid");
-                        return;
-                    }
-                    sending = false;
-                    clearTimeout(sendTimer);
-                    toPage({ type: "sent" });
-                    return;
-                case "data":
+                }
+                if (reply.type === "error") {
                     if (
-                        (state !== "open" && state !== "closing") ||
-                        receiving
+                        state === "connecting" &&
+                        refusedAsOutdated(open.host, reply.code)
                     ) {
-                        fail("invalid");
-                        return;
-                    }
-                    receiving = true;
-                    receiveTimer = setTimeout(
-                        () => fail("ack_timeout"),
-                        STALL_TIMEOUT_MS,
-                    );
-                    toPage({ type: "data", data: reply.data });
-                    return;
-                case "closed":
-                    if (state === "connecting") {
-                        fail("connect_failed");
-                    } else if (sending) {
-                        fail("write_failed");
+                        // It says hello like a new one: only its version tells the new one apart.
+                        fail("helper_incompatible", MIN_LAN_HELPER_VERSION);
                     } else {
-                        finish({ type: "closed" });
+                        fail(reply.code);
                     }
                     return;
-                default:
-                    fail("invalid");
-            }
-        });
-        native.onDisconnect.addListener(() => {
-            const message = browser.runtime.lastError?.message ?? "";
-            // A clean end must have a protocol 'closed', not a crashed process.
-            fail(helperErrorCode(message));
-        });
-        toNative({ type: "hello" });
+                }
+                switch (reply.type) {
+                    case "opened":
+                        if (state !== "connecting") {
+                            fail("invalid");
+                            return;
+                        }
+                        clearTimeout(phaseTimer);
+                        state = "open";
+                        toPage({ type: "opened" });
+                        return;
+                    case "sent":
+                        if (
+                            (state !== "open" && state !== "closing") ||
+                            !sending
+                        ) {
+                            fail("invalid");
+                            return;
+                        }
+                        sending = false;
+                        clearTimeout(sendTimer);
+                        toPage({ type: "sent" });
+                        return;
+                    case "data":
+                        if (
+                            (state !== "open" && state !== "closing") ||
+                            receiving
+                        ) {
+                            fail("invalid");
+                            return;
+                        }
+                        receiving = true;
+                        receiveTimer = setTimeout(
+                            () => fail("ack_timeout"),
+                            STALL_TIMEOUT_MS,
+                        );
+                        toPage({ type: "data", data: reply.data });
+                        return;
+                    case "closed":
+                        if (state === "connecting") {
+                            fail("connect_failed");
+                        } else if (sending) {
+                            fail("write_failed");
+                        } else {
+                            finish({ type: "closed" });
+                        }
+                        return;
+                    default:
+                        fail("invalid");
+                }
+            },
+            gone(message, retry) {
+                if (state === "done") {
+                    return;
+                }
+                if (retry && state === "connecting" && !retried) {
+                    // The shared process left just as this open reached it: once more, on a new one.
+                    retried = true;
+                    link = null;
+                    try {
+                        link = connectLink(events);
+                    } catch {
+                        fail("helper_missing");
+                    }
+                    return;
+                }
+                // A clean end must have a protocol 'closed', not a crashed process.
+                fail(helperErrorCode(message));
+            },
+        };
+        try {
+            link = connectLink(events);
+        } catch {
+            fail("helper_missing");
+        }
     };
 
     page.onDisconnect.addListener(() => {
@@ -714,6 +731,7 @@ export function registerSocketBridge(deps: SocketBridgeDeps = {}): () => void {
             ),
         );
     const badge = deps.badge ?? browserHelperBadge();
+    const links = createHelperLinks();
     const active = new Set<SocketHandle>();
     let epoch = 0;
     let probe: ReturnType<typeof probeHelper> | undefined;
@@ -907,6 +925,7 @@ export function registerSocketBridge(deps: SocketBridgeDeps = {}): () => void {
                 });
             },
             lan,
+            (events) => links.connect(origin, events),
         );
         active.add(handle);
     };
@@ -1145,6 +1164,7 @@ export function registerSocketBridge(deps: SocketBridgeDeps = {}): () => void {
         }
         prompts.dispose();
         helperPrompts.dispose();
+        links.dispose();
         probe?.cancel();
     };
 }

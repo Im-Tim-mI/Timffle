@@ -458,7 +458,23 @@ test("sockets opened together share one question and all connect after the answe
     assert.equal(h.windows.created.length, 1);
     assert.equal(h.natives.length, 0);
     await h.answer("allow-once");
-    assert.equal(h.natives.length, 3);
+    // One process of the website's: the three wait for its hello together.
+    assert.equal(h.natives.length, 1);
+    assert.deepEqual(h.natives[0].sent, [{ type: "hello" }]);
+    h.natives[0].onMessage.emit({
+        type: "hello",
+        version: "1.5.0",
+        protocol: 2,
+        caps: ["mux"],
+    });
+    assert.deepEqual(
+        h.natives[0].sent.slice(1).map((m) => [m.type, m.sid]),
+        [
+            ["open", 1],
+            ["open", 2],
+            ["open", 3],
+        ],
+    );
     assert.ok(pages.every((p) => errors(p).length === 0));
 });
 
@@ -894,11 +910,12 @@ test("a socket whose question is answered while every slot is taken is refused, 
             await h.open(frame({ origin: MOLE, tab: 2, frameId }));
         }
     }
-    assert.equal(h.natives.length, MAX_GLOBAL_SOCKETS);
+    // The slots are the sockets', not the processes': one website, one process.
+    assert.equal(h.natives.length, 1);
     await h.answer("allow-once");
     assert.deepEqual(errors(waiting), ["socket_limit"]);
     assert.equal(waiting.disconnected, true);
-    assert.equal(h.natives.length, MAX_GLOBAL_SOCKETS);
+    assert.equal(h.natives.length, 1);
 });
 
 test("a socket that is allowed at once is not refused because others started to wait", async (t) => {
@@ -911,7 +928,7 @@ test("a socket that is allowed at once is not refused because others started to 
         mole.push(await h.open(frame({ origin: MOLE, tab: 2 })));
     }
     assert.ok(mole.every((p) => errors(p).length === 0));
-    assert.equal(h.natives.length, MAX_FRAME_SOCKETS);
+    assert.equal(h.natives.length, 1);
 });
 
 test("switching to a custom proxy while a question is open ends it and refuses the socket", async (t) => {

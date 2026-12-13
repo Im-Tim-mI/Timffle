@@ -1,5 +1,6 @@
-// Command timffle-socket-helper is a per-socket Chrome native messaging host.
-// It never listens on a port or installs a daemon.
+// Command timffle-socket-helper is a Chrome native messaging host serving the
+// extension's TCP sockets (one per process, or many once the extension uses
+// the mux capability). It never listens on a port or installs a daemon.
 package main
 
 import (
@@ -12,7 +13,7 @@ import (
 	"strings"
 )
 
-const version = "1.4.1"
+const version = "1.5.0"
 const callerOrigin = "chrome-extension://eandddnbchclalbjkhfelhjhpijifcog/"
 
 // stdinIsTerminal reports whether in is an interactive console; a variable so
@@ -102,7 +103,8 @@ func run(args []string, in io.Reader, out io.Writer) int {
 	if !validInvocation(args) {
 		return 1
 	}
-	if err := serve(in, out, options{allowPrivate: localTestPrivatePermission()}); err != nil {
+	// Timffle: hello, then one connection per process or many (mux.go).
+	if err := serveMux(in, out, options{allowPrivate: localTestPrivatePermission()}); err != nil {
 		return 1
 	}
 	return 0
