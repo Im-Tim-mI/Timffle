@@ -26,6 +26,7 @@ use crate::string::WStr;
 use gc_arena::{Collect, Gc, Mutation};
 use ruffle_render::backend::RenderBackend;
 use std::hash::{Hash, Hasher};
+use std::rc::Rc;
 
 pub use swf::TextGridFit;
 
@@ -594,7 +595,7 @@ impl<'gc> Font<'gc> {
 
     /// Timffle: `text` shaped with this font's OpenType tables, or `None` when it is laid
     /// out character by character.
-    pub fn shape(&self, text: &WStr, features: OpenTypeFeatures) -> Option<Vec<ShapedChar>> {
+    pub fn shape(&self, text: &WStr, features: OpenTypeFeatures) -> Option<Rc<[ShapedChar]>> {
         self.opentype_face()?.shape(text, features)
     }
 

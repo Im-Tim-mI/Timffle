@@ -17,7 +17,7 @@ use crate::display_object::{
 use crate::fte::{
     TextBaselineValue, TextLineCreationResultValue, TextLineValidity, TextRotationValue,
 };
-use crate::html::{FormatSpans, TextFormat, TextSpan};
+use crate::html::{FormatSpans, TextSpan};
 use crate::string::{WStr, WString};
 use ruffle_render::blend::ExtendedBlendMode;
 use ruffle_render::matrix::Matrix;
@@ -640,8 +640,6 @@ pub fn do_create_text_line<'gc>(
         // properties of the passed line and use it.
         line.reset_properties(activation.gc());
         reset_recreated_line_display(activation, line);
-        // Timffle: the reused line breaks at the new `width`.
-        line.fallback().set_width(activation.context, width);
         line
     } else {
         // `TextLine.createTextLine` is the caller: create a new `TextLine`.
@@ -686,9 +684,7 @@ pub fn do_create_text_line<'gc>(
     // line takes as many characters as fit (trailing spaces hang past `width`), ends
     // at the last break opportunity among them (`break_allowed`, a UAX #14 subset),
     // or, when there is none, in the middle of the word (an emergency break).
-    fallback.set_width(activation.context, 1.0e6);
-    fallback.set_text(&paragraph_bidi.visual, activation.context);
-    apply_format(activation, fallback, format.clone(), line_index);
+    fallback.set_fte_content(activation.context, &paragraph_bidi.visual, &format, 1.0e6);
 
     let first_atom = first_atom_len(paragraph);
     let (mut line_len, insufficient_width, emergency_break) = {
@@ -776,21 +772,16 @@ pub fn do_create_text_line<'gc>(
     if line_len >= body_len {
         line_len = paragraph.len();
     }
-    fallback.set_width(activation.context, width);
-
     let subtext = &paragraph[..line_len];
     let line_bidi = if line_len == paragraph.len() {
-        // Lay out again at the real width (the measuring pass was unwrapped).
-        fallback.set_text(&paragraph_bidi.visual, activation.context);
-        apply_format(activation, fallback, format, line_index);
         paragraph_bidi
     } else {
-        // Re-lay out just this line's text.
-        let bidi = resolve_bidi(subtext, block.bidi_level());
-        fallback.set_text(&bidi.visual, activation.context);
-        apply_format(activation, fallback, format, line_index);
-        bidi
+        resolve_bidi(subtext, block.bidi_level())
     };
+    // Lay out the line's text at the real width (the measuring pass was
+    // unwrapped); the line is as tall as its text.
+    let measured = fallback.set_fte_content(activation.context, &line_bidi.visual, &format, width);
+    fallback.set_y(measured.1 * line_index as i32);
 
     // An emergency break is one inside a word: no break opportunity fit.
     let emergency = line_len < paragraph.len() && (emergency_break || insufficient_width);
@@ -1214,28 +1205,4 @@ fn next_line_break(text: &WStr, start: usize) -> usize {
     } else {
         text.len()
     }
-}
-
-fn apply_format<'gc>(
-    activation: &mut Activation<'_, 'gc>,
-    edit_text: EditText<'gc>,
-    format: TextFormat,
-    line_index: u32,
-) {
-    // TODO: Handle device font/non-device font properly
-    edit_text.set_is_device_font(activation.context, false);
-    edit_text.set_text_format(
-        0,
-        edit_text.text_length(),
-        format.clone(),
-        activation.context,
-    );
-    edit_text.set_new_text_format(format);
-
-    edit_text.set_word_wrap(true, activation.context);
-
-    let measured_text = edit_text.measure_text(activation.context);
-
-    edit_text.set_height(activation.context, measured_text.1.to_pixels());
-    edit_text.set_y(measured_text.1 * line_index as i32);
 }

@@ -660,6 +660,39 @@ impl<'gc> EditText<'gc> {
         self.on_changed(&mut activation);
     }
 
+    /// Timffle: an FTE `TextLine`'s fallback field takes `text` formatted with
+    /// `format`, word-wrapped at `width` pixels and drawn with outlines, and is
+    /// laid out once; its height follows the text. Equivalent to `set_width`,
+    /// `set_text`, `set_is_device_font(false)`, `set_text_format` over the whole
+    /// text, `set_new_text_format`, `set_word_wrap(true)` and `set_height`, which
+    /// would lay the text out seven times. Returns the measured text size.
+    pub fn set_fte_content(
+        self,
+        context: &mut UpdateContext<'gc>,
+        text: &WStr,
+        format: &TextFormat,
+        width: f64,
+    ) -> (Twips, Twips) {
+        self.apply_autosize_bounds();
+        let bounds = &self.0.bounds;
+        bounds.set(bounds.get().with_width(Twips::from_pixels(width)));
+        self.base().set_transformed_by_script(true);
+        self.set_flag(EditTextFlag::USE_OUTLINES, true);
+        self.set_flag(EditTextFlag::WORD_WRAP, true);
+        self.set_flag(EditTextFlag::DEFAULT_FORMAT_REASSIGNED, false);
+        {
+            let mut text_spans = self.0.text_spans.borrow_mut();
+            text_spans.set_default_format(format.clone());
+            let default_format = text_spans.default_format().clone();
+            *text_spans = FormatSpans::from_text(text.into(), default_format);
+            text_spans.set_text_format(0, text.len(), format);
+        }
+        self.relayout(context);
+        let measured = self.measure_text(context);
+        bounds.set(bounds.get().with_height(measured.1));
+        measured
+    }
+
     pub fn set_html_text(self, text: &WStr, context: &mut UpdateContext<'gc>) {
         if self.html_text() == text {
             // Note: this check not only prevents text relayout,

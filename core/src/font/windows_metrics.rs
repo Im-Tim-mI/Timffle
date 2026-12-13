@@ -649,7 +649,10 @@ impl Table {
         if let Some(i) = exact {
             return Some(FaceHandle::new(i, false));
         }
-        let same_weight = indices.iter().copied().find(|&i| self.faces[i].bold == bold);
+        let same_weight = indices
+            .iter()
+            .copied()
+            .find(|&i| self.faces[i].bold == bold);
         if let Some(i) = same_weight {
             return Some(FaceHandle::new(i, false));
         }

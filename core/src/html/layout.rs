@@ -164,20 +164,19 @@ impl<'a, 'gc> LayoutBuilder<'a, 'gc> {
                 && a.style.bold == b.style.bold
                 && a.style.italic == b.style.italic
         };
-        let mut group_start = 0;
-        for (i, &(span_start, span_end, span_text, span)) in spans.iter().enumerate() {
-            if i > 0 && !same_run(spans[i - 1].3, span) {
-                group_start = span_start;
+        // Timffle: one forward pass; `same_run` is an equivalence, so the
+        // group of a span is the maximal run of equal spans around it.
+        let mut group = 0;
+        while group < spans.len() {
+            let mut group_end = group + 1;
+            while group_end < spans.len() && same_run(spans[group].3, spans[group_end].3) {
+                group_end += 1;
             }
-            let mut group_end = span_end;
-            for next in &spans[i + 1..] {
-                if !same_run(span, next.3) {
-                    break;
-                }
-                group_end = next.1;
+            self.run_group = (spans[group].0, spans[group_end - 1].1);
+            for &(span_start, _, span_text, span) in &spans[group..group_end] {
+                self.lay_out_span(span_start, span_text, span);
             }
-            self.run_group = (group_start, group_end);
-            self.lay_out_span(span_start, span_text, span);
+            group = group_end;
         }
     }
 

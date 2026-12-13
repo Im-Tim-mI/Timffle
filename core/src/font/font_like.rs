@@ -186,7 +186,7 @@ pub trait FontLike<'gc> {
             transform.matrix.a = scale as f32;
             transform.matrix.d = scale as f32;
             let mut spacing = Twips::ZERO;
-            for c in shaped {
+            for c in shaped.iter() {
                 let x = to_twips(c.x) + spacing;
                 let advance = to_twips(c.end) + spacing - x + params.letter_spacing;
                 let glyph = c.glyph.and_then(|(id, pen, y_offset)| {

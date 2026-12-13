@@ -7,6 +7,7 @@ use crate::font::shaping::{OpenTypeFeatures, ShapedChar};
 use crate::string::{WStr, WString};
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 use swf::FillStyle;
 
@@ -105,10 +106,11 @@ pub struct FontFace {
     shaped: RefCell<ShapedCache>,
 }
 
-/// Timffle: shaped texts by text and features (`None`: laid out per character).
-type ShapedCache = HashMap<(WString, OpenTypeFeatures), Option<Vec<ShapedChar>>>;
+/// Timffle: shaped texts by features, then text (`None`: laid out per character).
+/// Two levels so that a lookup borrows the text instead of copying it.
+type ShapedCache = HashMap<OpenTypeFeatures, HashMap<WString, Option<Rc<[ShapedChar]>>>>;
 
-/// Timffle: the shaping cache is cleared when it grows past this many texts.
+/// Timffle: the shaping cache is cleared when it holds this many texts.
 const SHAPED_CACHE_LIMIT: usize = 512;
 
 impl FontFace {
@@ -171,26 +173,34 @@ impl FontFace {
         let face = ttf_parser::Face::parse(&self.data, self.font_index)
             .expect("Font was already checked to be valid");
         let glyph_id = face.glyph_index(character)?;
-        self.glyph_by_id(&face, glyph_id, character)
+        self.glyph_by_id(Some(&face), glyph_id, character)
     }
 
     /// Timffle: the glyph with a glyph ID (shaped text draws ligature glyphs, which no
     /// character maps to); `character` is the first character it stands for.
     pub fn get_glyph_by_id(&self, glyph_id: u16, character: char) -> Option<&Glyph> {
-        let face = ttf_parser::Face::parse(&self.data, self.font_index)
-            .expect("Font was already checked to be valid");
-        self.glyph_by_id(&face, ttf_parser::GlyphId(glyph_id), character)
+        // Timffle: the face is only parsed for a glyph not built yet.
+        self.glyph_by_id(None, ttf_parser::GlyphId(glyph_id), character)
     }
 
     fn glyph_by_id(
         &self,
-        face: &ttf_parser::Face<'_>,
+        face: Option<&ttf_parser::Face<'_>>,
         glyph_id: ttf_parser::GlyphId,
         character: char,
     ) -> Option<&Glyph> {
         self.glyphs
             .get(glyph_id.0 as usize)?
             .get_or_init(|| {
+                let parsed;
+                let face = match face {
+                    Some(face) => face,
+                    None => {
+                        parsed = ttf_parser::Face::parse(&self.data, self.font_index)
+                            .expect("Font was already checked to be valid");
+                        &parsed
+                    }
+                };
                 let mut drawing = Drawing::new();
                 // TTF uses NonZero
                 drawing.new_fill(
@@ -217,17 +227,25 @@ impl FontFace {
 
     /// Timffle: `text` shaped with the font's OpenType tables (see `font::shaping`), or
     /// `None` when it has to be laid out character by character.
-    pub fn shape(&self, text: &WStr, features: OpenTypeFeatures) -> Option<Vec<ShapedChar>> {
-        let key = (text.to_owned(), features);
-        if let Some(shaped) = self.shaped.borrow().get(&key) {
+    pub fn shape(&self, text: &WStr, features: OpenTypeFeatures) -> Option<Rc<[ShapedChar]>> {
+        if let Some(shaped) = self
+            .shaped
+            .borrow()
+            .get(&features)
+            .and_then(|texts| texts.get(text))
+        {
             return shaped.clone();
         }
-        let shaped = crate::font::shaping::shape(&self.data, self.font_index, text, features);
+        let shaped =
+            crate::font::shaping::shape(&self.data, self.font_index, text, features).map(Rc::from);
         let mut cache = self.shaped.borrow_mut();
-        if cache.len() >= SHAPED_CACHE_LIMIT {
+        if cache.values().map(HashMap::len).sum::<usize>() >= SHAPED_CACHE_LIMIT {
             cache.clear();
         }
-        cache.insert(key, shaped.clone());
+        cache
+            .entry(features)
+            .or_default()
+            .insert(text.to_owned(), shaped.clone());
         shaped
     }
 
