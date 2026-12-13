@@ -137,6 +137,8 @@ impl FileDialogSelection for WebFileSelection {
 /// cycles them when the cursor is animated.
 struct WebCustomCursor {
     frames: Rc<Vec<String>>,
+    /// `MouseCursorData.frameRate`; the animation runs only while the cursor is shown.
+    frame_rate: f64,
     /// The `setInterval` handle and its callback, kept alive while it runs.
     animation: Option<(i32, Closure<dyn FnMut()>)>,
 }
@@ -164,14 +166,18 @@ impl WebCustomCursor {
             .collect();
         Self {
             frames: Rc::new(frames),
+            frame_rate: cursor.frame_rate,
             animation: None,
         }
     }
 
-    /// Starts cycling the frames at `frame_rate` on the canvas, when there is more than
-    /// one frame and a positive rate (`MouseCursorData.frameRate`).
-    fn start(&mut self, canvas: &HtmlCanvasElement, frame_rate: f64) {
+    /// Starts cycling the frames at the cursor's frame rate on the canvas, when there is
+    /// more than one frame and a positive rate. Call it only while the cursor is shown
+    /// (`Mouse.show()`): the interval writes the canvas `cursor` style, which would undo
+    /// `Mouse.hide()`'s `none`; `stop()` on hide and in background tick mode.
+    fn start(&mut self, canvas: &HtmlCanvasElement) {
         self.stop();
+        let frame_rate = self.frame_rate;
         if self.frames.len() < 2 || !(frame_rate > 0.0) {
             return;
         }
@@ -226,6 +232,8 @@ pub struct WebUiBackend {
     cursor: MouseCursor,
     /// Timffle: the `Mouse.registerCursor()` cursor shown instead of `cursor`, if any.
     custom_cursor: Option<WebCustomCursor>,
+    /// Timffle: background tick mode (hidden tab); the cursor animation is stopped.
+    paused: bool,
     clipboard_content: String,
 
     /// Is a dialog currently open
@@ -248,11 +256,32 @@ impl WebUiBackend {
             cursor_visible: true,
             cursor: MouseCursor::Arrow,
             custom_cursor: None,
+            paused: false,
             clipboard_content: "".into(),
             dialog_open: false,
             use_canvas_font_renderer,
             font_atlases: FontAtlases::new(),
         }
+    }
+
+    /// Timffle: runs or stops the registered cursor's frame interval. It runs only while
+    /// the cursor is shown and the page is in the foreground (not in background tick
+    /// mode), so a hidden cursor stays hidden and a hidden tab runs no timer.
+    fn set_custom_cursor_animating(&mut self, animating: bool) {
+        if let Some(custom) = self.custom_cursor.as_mut() {
+            if animating {
+                custom.start(&self.canvas);
+            } else {
+                custom.stop();
+            }
+        }
+    }
+
+    /// Timffle: pauses (background tick mode) or resumes the custom cursor animation;
+    /// the shown frame and `Mouse.hide()` state are untouched.
+    pub fn set_background_tick_mode(&mut self, paused: bool) {
+        self.paused = paused;
+        self.set_custom_cursor_animating(self.cursor_visible && !paused);
     }
 
     fn update_mouse_cursor(&self) {
@@ -321,6 +350,9 @@ impl UiBackend for WebUiBackend {
     fn set_mouse_visible(&mut self, visible: bool) {
         self.cursor_visible = visible;
         self.update_mouse_cursor();
+        // Timffle: a registered animated cursor animates only while shown, so its
+        // interval cannot re-show a cursor hidden with `Mouse.hide()`.
+        self.set_custom_cursor_animating(visible && !self.paused);
     }
 
     fn set_mouse_cursor(&mut self, cursor: MouseCursor) {
@@ -336,11 +368,7 @@ impl UiBackend for WebUiBackend {
     fn set_custom_cursor(&mut self, cursor: Option<CustomCursor>) {
         self.custom_cursor = cursor.as_ref().map(WebCustomCursor::new);
         self.update_mouse_cursor();
-        if let (Some(custom), Some(cursor)) = (self.custom_cursor.as_mut(), cursor.as_ref())
-            && self.cursor_visible
-        {
-            custom.start(&self.canvas, cursor.frame_rate);
-        }
+        self.set_custom_cursor_animating(self.cursor_visible && !self.paused);
     }
 
     fn clipboard_content(&mut self) -> String {

@@ -63,3 +63,6 @@ done
 # Interactive (expected-interactive/, driven by drive_movement.py): MouseEvent.movementX/Y, Stage.mouseLock
 ./build.sh D66Movement d66movement -D harness -swf-version 32
 ./build.sh D66DrawFilters d66drawfilters
+
+# Mouse.hide()/show() with an animated registered cursor (opt-2026-12 C2; golden from real Flash 32)
+./build.sh C2CursorHide c2cursor_hide -swf-version 17

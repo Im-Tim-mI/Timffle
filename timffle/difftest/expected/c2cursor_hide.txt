@@ -1,0 +1,15 @@
+# test=c2cursor_hide
+supportsCursor=true
+~ supportsNativeCursor=true
+cursor0=auto
+cursor1=anim
+hidden cursor=anim
+hidden reselect=anim
+hidden re-registered=anim
+hidden arrow=arrow
+shown cursor=anim
+shown twice=anim
+hidden unregistered=auto
+shown after unregister=auto
+after frames=auto
+# done

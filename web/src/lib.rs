@@ -417,6 +417,12 @@ impl RuffleHandle {
                 let _ = instance.window.cancel_animation_frame(id.into());
             }
             instance.background_tick_mode = true;
+            // Timffle: no custom cursor animation timer while the tab is hidden.
+            let _ = instance.with_core_mut(|core| {
+                if let Some(ui) = <dyn Any>::downcast_mut::<WebUiBackend>(core.ui_mut()) {
+                    ui.set_background_tick_mode(true);
+                }
+            });
         });
     }
 
@@ -425,6 +431,11 @@ impl RuffleHandle {
     pub fn restart_animation_loop(&self) {
         let _ = self.with_instance_mut(|instance| {
             instance.background_tick_mode = false;
+            let _ = instance.with_core_mut(|core| {
+                if let Some(ui) = <dyn Any>::downcast_mut::<WebUiBackend>(core.ui_mut()) {
+                    ui.set_background_tick_mode(false);
+                }
+            });
             if let Some(handler) = &instance.animation_handler {
                 let id = instance
                     .window
