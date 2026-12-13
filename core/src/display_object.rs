@@ -1294,7 +1294,15 @@ pub fn render_base<'gc>(
         None
     };
 
-    let cache_info = if context.use_bitmap_cache && this.is_bitmap_cached() {
+    // Timffle: the cached picture is a flat image of the object's own plane. A 3D child is
+    // projected through the whole chain, which such a picture cannot carry: drawing it would
+    // project the child twice (once into the picture, once with the picture). Flash draws a
+    // `cacheAsBitmap` object with a 3D child directly (difftest d19render3d); filters still
+    // need the picture, so they keep the cache.
+    let use_cache = context.use_bitmap_cache
+        && this.is_bitmap_cached()
+        && !(this.has_3d_below() && this.filters().iter().all(|f| f.impotent()));
+    let cache_info = if use_cache {
         let mut cache_info: Option<DrawCacheInfo> = None;
         let base_transform = context.transform_stack.transform();
         let render_matrix = if base_transform.matrix3d.is_some() {
@@ -2101,6 +2109,17 @@ pub trait TDisplayObject<'gc>:
                     ctr.iter_render_list()
                         .any(|child| child.subtree_has_own_3d())
                 }))
+    }
+
+    /// Timffle: whether some object in this object's render list, or deeper, has a 3D matrix of its own
+    /// (this object's own 3D matrix does not count).
+    #[no_dynamic]
+    fn has_3d_below(self) -> bool {
+        self.base().has_3d_descendant()
+            && self.as_container().is_some_and(|ctr| {
+                ctr.iter_render_list()
+                    .any(|child| child.subtree_has_own_3d())
+            })
     }
 
     /// Whether this object, or an ancestor below the stage, has a 3D matrix: whether the mapping of its
