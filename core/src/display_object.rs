@@ -2400,7 +2400,13 @@ pub trait TDisplayObject<'gc>:
     /// walking the chain for each question.
     #[no_dynamic]
     fn chain_matrix_to_stage(self) -> (Matrix, bool) {
-        let mut has_3d = self.as_stage().is_none() && self.base().has_matrix3d();
+        // The stage is in stage coordinates by definition (its own matrix is not applied, like
+        // `Stage::local_to_global_matrix`, so `stage.localToGlobal` and mouse positions on a stage
+        // with a transform matrix stay in stage space).
+        if self.as_stage().is_some() {
+            return (Matrix::IDENTITY, false);
+        }
+        let mut has_3d = self.base().has_matrix3d();
         let mut node = self.parent();
         let mut matrix = self.base().matrix();
         while let Some(display_object) = node {

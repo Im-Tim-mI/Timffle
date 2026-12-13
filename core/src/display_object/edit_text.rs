@@ -689,7 +689,18 @@ impl<'gc> EditText<'gc> {
         }
         self.relayout(context);
         let measured = self.measure_text(context);
-        bounds.set(bounds.get().with_height(measured.1));
+        // `relayout` cached the bounds with the old height for `apply_autosize_bounds`
+        // (`set_height` refreshed that cache by laying out again): give the cached
+        // and the live bounds the measured height, or the next `apply_autosize_bounds`
+        // brings the old height back and clips the glyphs below it.
+        let sized = self
+            .0
+            .autosize_lazy_bounds
+            .take()
+            .unwrap_or_else(|| bounds.get())
+            .with_height(measured.1);
+        bounds.set(sized);
+        self.0.autosize_lazy_bounds.set(Some(sized));
         measured
     }
 
