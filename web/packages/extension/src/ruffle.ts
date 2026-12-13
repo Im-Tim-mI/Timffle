@@ -4,6 +4,7 @@ import { mergeSocketProxies } from "./socket-proxy";
 import { installSocketBridge } from "./socket-bridge-page";
 import { armSocketBridge } from "./socket-bridge-arm";
 import { keepTimffleInSlot, type RuffleSlot } from "./page-ruffle";
+import { createCrossDomainAsker } from "./crossdomain-ask";
 
 /**
  *
@@ -22,29 +23,18 @@ let currentMessageId: string | null = null;
 // reads its socket proxy list (see socket-bridge-arm.ts), not before.
 let askedBridgePort: MessagePort | undefined;
 
-// Timffle: Ruffle's navigator calls `window.__timffleCrossDomain(origin)` when
-// the browser refused a cross-origin request; the answer (from the host's
-// crossdomain.xml, judged by the background) says whether to try again.
+// Timffle: Ruffle's navigator calls `window.__timffleCrossDomain(origin)`
+// before a cross-origin request; the answer (from the host's crossdomain.xml,
+// judged by the background) says whether the browser will let it through.
 const crossDomainAnswers = new Map<number, (allowed: boolean) => void>();
-const crossDomainOrigins = new Map<string, Promise<boolean>>();
 let crossDomainSeq = 0;
+// One question per host; a refusal is asked again after 60 s (crossdomain-ask.ts).
+const askCrossDomainCached = createCrossDomainAsker(askCrossDomainOnce);
 function askCrossDomain(origin: unknown): Promise<boolean> {
     if (typeof origin !== "string" || currentMessageId === null) {
         return Promise.resolve(false);
     }
-    // One question per host; a refusal is asked again (the host may have been down).
-    const known = crossDomainOrigins.get(origin);
-    if (known) {
-        return known;
-    }
-    const pending = askCrossDomainOnce(origin);
-    crossDomainOrigins.set(origin, pending);
-    pending.then((allowed) => {
-        if (!allowed) {
-            crossDomainOrigins.delete(origin);
-        }
-    });
-    return pending;
+    return askCrossDomainCached(origin);
 }
 function askCrossDomainOnce(origin: string): Promise<boolean> {
     const seq = ++crossDomainSeq;

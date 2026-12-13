@@ -61,6 +61,8 @@ pub struct WebNavigatorBackend {
     open_url_mode: OpenUrlMode,
     socket_proxies: Vec<SocketProxy>,
     credential_allow_list: Vec<String>,
+    /// Timffle: `window.location.origin`, resolved once (see `cross_domain_allowed`).
+    page_origin: Option<String>,
     player: Weak<Mutex<Player>>,
 }
 
@@ -198,6 +200,8 @@ impl WebNavigatorBackend {
             open_url_mode,
             socket_proxies,
             credential_allow_list,
+            // Timffle: the page's origin, read once for `cross_domain_allowed`.
+            page_origin: window.location().origin().ok(),
             player: Weak::new(),
         }
     }
@@ -417,6 +421,7 @@ impl NavigatorBackend for WebNavigatorBackend {
             RequestCredentials::SameOrigin
         };
 
+        let page_origin = self.page_origin.clone();
         Box::pin(async move {
             let init = RequestInit::new();
 
@@ -472,7 +477,7 @@ impl NavigatorBackend for WebNavigatorBackend {
             // Timffle: another host's data is readable when its crossdomain.xml
             // allows this page (Flash's rule); the extension makes the browser
             // agree before the request goes out (see `cross_domain_allowed`).
-            cross_domain_allowed(&window, &url).await;
+            cross_domain_allowed(&window, page_origin.as_deref(), &url).await;
             let fetchval = JsFuture::from(window.fetch_with_request(&build_request()?)).await;
             let fetchval = fetchval.map_err(|_| {
                 if url.scheme() == "file" {
@@ -974,12 +979,17 @@ mod tests {
 /// crossdomain.ts) has the background read that policy once per host and,
 /// when it allows this page, supply the CORS headers for the pair from then
 /// on. Same-origin requests, and pages without the extension, return at once.
-async fn cross_domain_allowed(window: &web_sys::Window, url: &Url) -> bool {
+/// `page_origin` is the page's `location.origin`, read once by the backend.
+async fn cross_domain_allowed(
+    window: &web_sys::Window,
+    page_origin: Option<&str>,
+    url: &Url,
+) -> bool {
     if !matches!(url.scheme(), "http" | "https") {
         return false;
     }
     let origin = url.origin().ascii_serialization();
-    if window.location().origin().ok().as_deref() == Some(origin.as_str()) {
+    if page_origin == Some(origin.as_str()) {
         return false;
     }
     let Ok(hook) = js_sys::Reflect::get(window, &JsValue::from_str("__timffleCrossDomain")) else {
