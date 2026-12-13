@@ -418,3 +418,59 @@ func BenchmarkHelloOnly(b *testing.B) {
 		}
 	}
 }
+
+// Full serve loop over a fake connection: one hello and open, then b.N send
+// frames of size bytes, each answered with sent while the peer drains.
+func benchSessionSend(b *testing.B, size int) {
+	chunk := bytes.Repeat([]byte{1, 2, 3, 250}, size/4+1)[:size]
+	opt, peer := pipeOptionsB(b)
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	done := make(chan error, 1)
+	go func() { done <- serve(inR, outW, opt) }()
+	readMsg := func() []byte {
+		var h [4]byte
+		if _, err := io.ReadFull(outR, h[:]); err != nil {
+			b.Fatal(err)
+		}
+		m := make([]byte, binary.LittleEndian.Uint32(h[:]))
+		if _, err := io.ReadFull(outR, m); err != nil {
+			b.Fatal(err)
+		}
+		return m
+	}
+	inW.Write(encode(request{Type: "hello"}))
+	readMsg()
+	inW.Write(encode(request{Type: "open", Host: "127.0.0.1", Port: 80}))
+	readMsg()
+	send := encode(request{Type: "send", Data: base64.StdEncoding.EncodeToString(chunk)})
+	drained := make(chan struct{})
+	go func() {
+		defer close(drained)
+		buf := make([]byte, 65536)
+		for {
+			if _, err := peer.Read(buf); err != nil {
+				return
+			}
+		}
+	}()
+	b.SetBytes(int64(size))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		inW.Write(send)
+		readMsg()
+	}
+	b.StopTimer()
+	inW.Close()
+	outR.Close()
+	peer.Close()
+	<-done
+	<-drained
+}
+
+func BenchmarkSessionSend(b *testing.B) {
+	for _, size := range []int{100, 1400, readChunk} {
+		b.Run(fmt.Sprint(size), func(b *testing.B) { benchSessionSend(b, size) })
+	}
+}
