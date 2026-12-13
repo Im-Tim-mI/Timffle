@@ -1,13 +1,13 @@
-# 擴充功能 ↔ 連線小幫手 通訊協定（protocol 2，小幫手 1.4.1）
+# 擴充功能 ↔ 連線小幫手 通訊協定（protocol 2，小幫手 1.5.0）
 
-這是 Chrome 背景服務與 `timffle-socket-helper` 之間的 Native Messaging 協定。**一個小幫手程序只負責一條 TCP 連線。**原始碼：小幫手 [`helper/bridge.go`](../helper/bridge.go)、[`helper/connect.go`](../helper/connect.go)；擴充功能 `socket-bridge-protocol.ts`（在 [`web/packages/extension/src/`](../../web/packages/extension/src/) 內）。
+這是 Chrome 背景服務與 `timffle-socket-helper` 之間的 Native Messaging 協定。一個小幫手程序負責**一條** TCP 連線（第 1～6 節），或在擴充功能選用 `mux` 能力時負責**多條**（第 7 節，小幫手 1.5.0 起）。原始碼：小幫手 [`helper/bridge.go`](../helper/bridge.go)（單一連線的迴圈）、[`helper/mux.go`](../helper/mux.go)（多工）、[`helper/connect.go`](../helper/connect.go)；擴充功能 `socket-bridge-protocol.ts`（在 [`web/packages/extension/src/`](../../web/packages/extension/src/) 內）。
 
 ## 1. 傳輸與啟動
 
 - Native Messaging 主機名稱：`timffle_socket_helper`。
 - 每則訊息 = **4 位元組長度（小端）＋ UTF-8 JSON**，經由 stdin／stdout。擴充功能 → 小幫手的單則訊息上限 1 MiB。
 - Chrome 啟動小幫手時，第一個命令列引數是呼叫者來源 `chrome-extension://<擴充功能 ID>/`（Windows 另有 `--parent-window=<數字>`）。小幫手要求它**完全等於**內建的來源，否則在讀 stdin、解析名稱或寫任何訊息之前就結束。
-- 非 Chrome 叫用時只有三個旗標：`--version`（印出 `timffle-socket-helper 1.4.1`）、`--install`、`--uninstall`；另外，**不帶任何引數**執行（雙擊下載的檔案）等於互動式的 `--install`：先印出說明、安裝，若 stdin 是主控台（終端機視窗）就等使用者按 Enter 才結束。Chrome 一定會把呼叫者來源當第一個引數，所以不帶引數的叫用不可能來自 Chrome。其他任何引數組合都在讀 stdin 之前以代碼 1 結束，不印任何東西。
+- 非 Chrome 叫用時只有三個旗標：`--version`（印出 `timffle-socket-helper 1.5.0`）、`--install`、`--uninstall`；另外，**不帶任何引數**執行（雙擊下載的檔案）等於互動式的 `--install`：先印出說明、安裝，若 stdin 是主控台（終端機視窗）就等使用者按 Enter 才結束。Chrome 一定會把呼叫者來源當第一個引數，所以不帶引數的叫用不可能來自 Chrome。其他任何引數組合都在讀 stdin 之前以代碼 1 結束，不印任何東西。
 
 ## 2. 訊息
 
@@ -25,7 +25,7 @@
 
 | `type` | 欄位 | 說明 |
 |---|---|---|
-| `hello` | `version`（`"1.4.1"`）、`protocol`（`2`） | 擴充功能要求 `protocol === 2`，否則回報「不相容」 |
+| `hello` | `version`（`"1.5.0"`）、`protocol`（`2`）、`caps`（1.5.0 起含 `"mux"`） | 擴充功能要求 `protocol === 2`，否則回報「不相容」 |
 | `opened` | — | **TCP 已連上之後**才送 |
 | `sent` | — | 上一個 `send` 已完整寫入 TCP |
 | `data` | `data`（base64，解碼後 ≤ 32768 位元組） | 從 TCP 讀到的資料。同時只有一個 `data` 在飛，等 `ack` |
@@ -37,7 +37,7 @@
 ```
 擴充功能                          小幫手
    │── hello ─────────────────────▶│
-   │◀───────────────── hello(1.4.1, 2)
+   │◀───────────────── hello(1.5.0, 2)
    │── open(host, port) ───────────▶│   解析 DNS → 檢查所有位址 → 連線
    │◀──────────────────────── opened │
    │── send(≤64KiB) ───────────────▶│
@@ -82,3 +82,19 @@
 - 更新擴充功能時，只要 `protocol` 沒變，**不需要重新執行安裝程式**。例外是區網架站：要讓區域網路上的網站連回它自己的位址，每台電腦的小幫手都要 1.4.0 以上。
 - `hello` 的回覆可以多帶 `caps`（字串陣列）：這個小幫手建置在 socket 橋接以外還能做的事；一般建置沒有這個欄位。擴充功能不認得的值忽略，`protocol` 仍是 2。帶 `caps` 的小幫手會接受一組以該能力為名的指令（實作不在本 repo）；一般小幫手遇到那些指令回 `error invalid`。
 - `lanHost` 是 1.4.0 加的選用欄位，`protocol` 仍是 2。舊的小幫手不認得它（JSON 解析會略過不認得的欄位），照舊對私網位址回 `blocked`。擴充功能因此記住 `hello` 回報的 `version`：小幫手回 `blocked`、這次的 `open` 帶了 `lanHost`、目的地正是那個位址，而且版本低於 1.4.0 時，把這條連線當成 `helper_incompatible`（徽章與「請先安裝連線小幫手」視窗，請使用者更新小幫手）；其他情況照舊把 `blocked` 交給頁面。舊的小幫手連公開位址照樣可以用。提示只認標準寫法：目的地字串（去掉方括號、轉小寫後）要和 `lanHost` 完全相同；`192.168.0.163.`、`fd00:0::1` 這類不同寫法，或解析到那個位址的名稱，舊小幫手只回 `blocked`（1.4.0 以上的小幫手比對的是解析後的位址，這些都連得上）。
+
+## 7. 多工（`mux` 能力，小幫手 1.5.0 起）
+
+目的：每條 `flash.net.Socket` 原本都要啟動一個小幫手程序（Linux 5～15 ms，Windows 在防毒掃描下 50～300 ms，換房間、換地圖重連時每次都付）。1.5.0 起，一個程序可以服務同一個網站來源的多條連線。
+
+- **協商**：`hello` 回覆的 `caps` 含 `"mux"`。擴充功能只有看到它才使用多工；沒有（1.4.x）就照第 1～6 節一條連線一個程序。`protocol` 仍是 2，所以舊擴充功能不受影響。
+- **模式由 `hello` 之後的第一則訊息決定，整個程序不再改變**：帶 `sid` 就是多工；不帶 `sid` 就是單一連線（第 1～6 節原封不動，含 `caps` 能力的指令與只送 `hello` 的探測）。
+- **`sid`**：擴充功能為每條連線選的正整數（JavaScript 安全整數範圍），同一個程序裡**不重複使用**。多工模式下，擴充功能送出的每一則訊息都要帶 `sid`，小幫手回的每一則訊息也都帶同一個 `sid`；`type`、欄位、順序、流量控制（每個 `sid` 自己一筆 `send`、一筆 `data` 在途中）、錯誤碼、`error` 之後必接 `closed`，都和單一連線完全相同——每個 `sid` 就是一條獨立的第 3 節時序。
+- **開啟**：`open` 帶一個新的 `sid`。同一程序最多 **16** 條連線（和擴充功能的全域上限相同）；超過時那個 `sid` 收到 `error socket_limit` + `closed`，其他連線不受影響。對已存在的 `sid` 再送 `open`，是那條連線的協定錯誤（`error invalid` + `closed`），只關那一條。
+- **關閉**：`close` 只關那個 `sid`。對方關閉、錯誤、逾時也都只影響那個 `sid`；一條連線出錯**不會**關掉其他連線（每條連線的狀態機彼此獨立，小幫手內部也以 recover 隔離）。
+- **已結束的 `sid`**：送給已經回過 `closed` 的 `sid` 的訊息（例如在 `closed` 路上交錯的 `ack`）**直接丟棄**，不是錯誤——單一連線模式下那時程序已經不在了，Chrome 同樣丟棄。
+- **整個程序的錯誤**：多工模式下收到沒有 `sid`、`sid` 不是正整數、或再送 `hello`，小幫手回**不帶 `sid`** 的 `error invalid` + `closed`，關掉所有連線並結束。stdin EOF（Chrome 關掉 Port）也關掉所有連線並結束，不回任何訊息。
+- **閒置退出**：最後一條連線結束後 **30 秒**內沒有新的 `open`，小幫手自己結束（Chrome 會收到 Port 斷線）。擴充功能需要時再啟動一個；若 `open` 恰好撞上退出，擴充功能看到的是沒有任何 `sid` 的 Port 斷線，應該重新啟動一次再送。
+- **權限**：擴充功能對每一個 `open` 重新判斷該來源的允許／詢問／區網例外；小幫手對每條連線各自做第 5 節的位址檢查（`lanHost` 跟著每個 `open` 帶）。擴充功能預設**每個網站來源一個程序**，不同來源的連線不共用程序。
+- **大小限制不變**：`send` 解碼後 ≤ 65536、`data` 解碼後 ≤ 32768、單則訊息 ≤ 1 MiB。
+

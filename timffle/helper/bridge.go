@@ -56,6 +56,12 @@ type options struct {
 	writeTimeout  time.Duration
 	ackTimeout    time.Duration
 	outputTimeout time.Duration
+	// Timffle: the hello has been answered by the caller (mux.go), so the loop
+	// starts past it and must not see another.
+	greeted bool
+	// Timffle: how long a multiplexing process without connections lives
+	// (mux.go); zero means the default.
+	idleExit time.Duration
 }
 
 func (o options) defaults() options {
@@ -461,7 +467,8 @@ type readResult struct {
 	err  error
 }
 
-// serve owns both stdio handles and the single TCP socket for this process.
+// serve owns both stdio handles and the single TCP socket for this process
+// (or, under mux.go, the pipe and tagged writer of one connection).
 // All protocol-state mutations and output ordering are in this event loop.
 func serve(in io.Reader, out io.Writer, opt options) error {
 	opt = opt.defaults()
@@ -555,7 +562,8 @@ func serve(in io.Reader, out io.Writer, opt options) error {
 	connected := make(chan connectResult)
 	reads := make(chan readResult, 1)
 	writes := make(chan error, 1)
-	var greeted, opening, writing bool
+	var opening, writing bool
+	greeted := opt.greeted
 	// Timffle: the ack and write timers are created once the socket is open and
 	// re-armed per chunk; a hello-only process never allocates them (N2).
 	var ackTimer *time.Timer
