@@ -21,7 +21,9 @@ import {
     STALL_TIMEOUT_MS,
     base64ToBytes,
     bytesToBase64,
+    decodeBase64Chunk,
     isCompatibleHello,
+    isForwardedHelperReply,
     isHelperReply,
     isOpenRequest,
     isPageEvent,
@@ -824,4 +826,141 @@ test("base64 round trip and message validation", () => {
     ]) {
         assert.equal(isPageEvent(bad), false, JSON.stringify(bad));
     }
+});
+
+// What the content script decodes: canonical base64 within the limit gives
+// the bytes in a buffer of their own (transferable to the page); anything
+// else gives null. The same answers with and without the native decoder.
+const CHUNK_CASES = () => {
+    const good = [0, 1, 2, 3, 100, 0x8000, MAX_RECEIVE_BYTES].map((n) =>
+        bytesToBase64(base64Sample(n)),
+    );
+    const bad = [
+        bytesToBase64(new Uint8Array(MAX_RECEIVE_BYTES + 1)),
+        "not base64!",
+        "AB==", // nonzero padding bits
+        "AAE", // missing padding
+        "AAAA=",
+        "AA==AA==",
+        "=",
+        "A",
+        "-_-_",
+        42,
+        null,
+        undefined,
+        ["AA=="],
+    ];
+    return { good, bad };
+};
+
+test("decodeBase64Chunk accepts canonical chunks within the limit only", () => {
+    const { good, bad } = CHUNK_CASES();
+    for (const chunk of good) {
+        const bytes = decodeBase64Chunk(chunk, MAX_RECEIVE_BYTES);
+        assert.ok(bytes instanceof Uint8Array, chunk.length);
+        assert.deepEqual(bytes, base64ToBytes(chunk));
+        // A buffer of its own, so that the page gets exactly these bytes.
+        assert.equal(bytes.buffer.byteLength, bytes.byteLength);
+    }
+    for (const chunk of bad) {
+        assert.equal(
+            decodeBase64Chunk(chunk, MAX_RECEIVE_BYTES),
+            null,
+            String(chunk).slice(0, 40),
+        );
+    }
+    // The limit is the caller's.
+    assert.equal(decodeBase64Chunk("AAEC", 3).byteLength, 3);
+    assert.equal(decodeBase64Chunk("AAEC", 2), null);
+});
+
+test("decodeBase64Chunk with native Uint8Array.fromBase64 gives the same answers", (t) => {
+    const script = `
+        const { decodeBase64Chunk, bytesToBase64, MAX_RECEIVE_BYTES } = await import(${JSON.stringify(
+            new URL("../src/socket-bridge-protocol.ts", import.meta.url).href,
+        )});
+        ${base64Sample.toString()}
+        const { good, bad } = (${CHUNK_CASES.toString()})();
+        const digest = (bytes) => bytes === null ? null : [bytes.byteLength, bytes.buffer.byteLength, Array.from(bytes.subarray(0, 8)), Array.from(bytes.subarray(-8))];
+        process.stdout.write(JSON.stringify({
+            native: typeof Uint8Array.fromBase64 === "function",
+            good: good.map((c) => digest(decodeBase64Chunk(c, MAX_RECEIVE_BYTES))),
+            bad: bad.map((c) => digest(decodeBase64Chunk(c, MAX_RECEIVE_BYTES))),
+        }));
+    `;
+    let result;
+    for (const flags of [["--js-base-64"], []]) {
+        try {
+            result = JSON.parse(
+                execFileSync(
+                    process.execPath,
+                    [
+                        ...flags,
+                        "--import",
+                        "tsx",
+                        "--input-type=module",
+                        "-e",
+                        script,
+                    ],
+                    { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+                ),
+            );
+            break;
+        } catch {
+            // Unknown flag: try without it.
+        }
+    }
+    if (!result?.native) {
+        t.skip("this Node has no Uint8Array.fromBase64");
+        return;
+    }
+    const { good, bad } = CHUNK_CASES();
+    good.forEach((chunk, i) => {
+        const bytes = base64ToBytes(chunk);
+        assert.deepEqual(
+            result.good[i],
+            [
+                bytes.byteLength,
+                bytes.byteLength,
+                Array.from(bytes.subarray(0, 8)),
+                Array.from(bytes.subarray(-8)),
+            ],
+            `${chunk.length}`,
+        );
+    });
+    assert.deepEqual(
+        result.bad,
+        bad.map(() => null),
+    );
+});
+
+test("the content script's reply check leaves the payload to the decoder", () => {
+    // Everything but a data payload is checked as in the background.
+    for (const reply of [
+        { type: "opened" },
+        { type: "sent" },
+        { type: "closed" },
+        { type: "error", code: "helper_missing" },
+        { type: "hello", version: "1.1.0", protocol: 2 },
+        { type: "data", data: "AAEC" },
+    ]) {
+        assert.ok(isHelperReply(reply) && isForwardedHelperReply(reply));
+    }
+    for (const bad of [
+        { type: "error", code: "<b>" },
+        { type: "hello" },
+        { type: "open" },
+        { type: "data" },
+        { type: "data", data: 42 },
+        { type: "data", data: new ArrayBuffer(4) },
+        "opened",
+        null,
+    ]) {
+        assert.equal(isForwardedHelperReply(bad), false, JSON.stringify(bad));
+    }
+    // A string that is not base64 passes the shape check and fails to decode.
+    const notBase64 = { type: "data", data: "!" };
+    assert.ok(isForwardedHelperReply(notBase64));
+    assert.equal(isHelperReply(notBase64), false);
+    assert.equal(decodeBase64Chunk(notBase64.data, MAX_RECEIVE_BYTES), null);
 });

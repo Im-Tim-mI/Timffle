@@ -1,10 +1,11 @@
 /** Isolated-world relay. The background independently authorizes the actual sender. */
 import {
     MAX_FRAME_SOCKETS,
+    MAX_RECEIVE_BYTES,
     SOCKET_PORT_NAME,
-    base64ToBytes,
     bytesToBase64,
-    isHelperReply,
+    decodeBase64Chunk,
+    isForwardedHelperReply,
     isPageRequest,
     isRecord,
     isSocketId,
@@ -111,12 +112,13 @@ export function startContentSocketBridge(
                 if (done) {
                     return;
                 }
-                // The background has already checked this reply the same way
+                // The background has already checked this reply in full
                 // before forwarding it. Only the extension's own background can
                 // speak on this port (a web page cannot), so the check here
                 // guards the state machine and the decode allocation of this
-                // side, not against the page; it is kept on purpose.
-                if (!isHelperReply(reply)) {
+                // side, not against the page; it is kept on purpose, with the
+                // payload left to the strict decoder below.
+                if (!isForwardedHelperReply(reply)) {
                     socket.fail("invalid");
                     return;
                 }
@@ -142,8 +144,16 @@ export function startContentSocketBridge(
                             socket.fail("invalid");
                             return;
                         }
+                        const bytes = decodeBase64Chunk(
+                            reply.data,
+                            MAX_RECEIVE_BYTES,
+                        );
+                        if (!bytes) {
+                            socket.fail("invalid");
+                            return;
+                        }
                         socket.receiving = true;
-                        const data = base64ToBytes(reply.data).buffer;
+                        const data = bytes.buffer;
                         post({ op: "data", sid, data }, [data]);
                         break;
                     }

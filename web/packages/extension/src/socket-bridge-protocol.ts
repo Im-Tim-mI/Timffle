@@ -119,6 +119,21 @@ export function isSendRequest(value: unknown): value is SendRequest {
 }
 
 export function isHelperReply(value: unknown): value is HelperReply {
+    return checkHelperReply(value, (data) => isBase64(data, MAX_RECEIVE_BYTES));
+}
+
+// Timffle: the content script's check of a reply the background has already
+// validated. A data payload is only required to be a string here; the strict
+// decoder (decodeBase64Chunk) rejects anything that is not canonical base64
+// within the limit, so the full-payload pattern is not run a second time.
+export function isForwardedHelperReply(value: unknown): value is HelperReply {
+    return checkHelperReply(value, (data) => typeof data === "string");
+}
+
+function checkHelperReply(
+    value: unknown,
+    isData: (data: unknown) => boolean,
+): value is HelperReply {
     if (!isRecord(value)) {
         return false;
     }
@@ -135,7 +150,7 @@ export function isHelperReply(value: unknown): value is HelperReply {
         case "closed":
             return true;
         case "data":
-            return isBase64(value["data"], MAX_RECEIVE_BYTES);
+            return isData(value["data"]);
         case "error":
             return (
                 typeof value["code"] === "string" &&
@@ -229,4 +244,44 @@ export function base64ToBytes(base64: string): Uint8Array<ArrayBuffer> {
         bytes[i] = binary.charCodeAt(i);
     }
     return bytes;
+}
+
+// Timffle: Uint8Array.fromBase64 (the same releases as toBase64) decodes in
+// one call; "strict" refuses missing padding and nonzero padding bits, as the
+// pattern in isBase64 does. It skips ASCII whitespace, which the pattern does
+// not; the background's full check already stands between the helper and
+// this decoder, so a whitespace-free payload is guaranteed here.
+const nativeFromBase64 = (
+    Uint8Array as unknown as {
+        fromBase64?: (
+            base64: string,
+            options: { lastChunkHandling: "strict" },
+        ) => Uint8Array<ArrayBuffer>;
+    }
+).fromBase64;
+
+/**
+ * Decodes a received chunk, or returns null when it is not canonical base64
+ * of at most `maxBytes` bytes. Nothing is allocated for an oversized string.
+ */
+export function decodeBase64Chunk(
+    value: unknown,
+    maxBytes: number,
+): Uint8Array<ArrayBuffer> | null {
+    if (
+        typeof value !== "string" ||
+        value.length > 4 * Math.ceil(maxBytes / 3)
+    ) {
+        return null;
+    }
+    if (nativeFromBase64) {
+        let bytes: Uint8Array<ArrayBuffer>;
+        try {
+            bytes = nativeFromBase64(value, { lastChunkHandling: "strict" });
+        } catch {
+            return null;
+        }
+        return bytes.byteLength <= maxBytes ? bytes : null;
+    }
+    return isBase64(value, maxBytes) ? base64ToBytes(value) : null;
 }

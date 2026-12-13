@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/binary"
@@ -8,7 +10,6 @@ import (
 	"errors"
 	"io"
 	"net"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -76,9 +77,45 @@ func (o options) defaults() options {
 	return o
 }
 
-func readFrame(r io.Reader) (request, error) {
+// wireRequest is the frame as parsed. `data` stays the JSON text (the quoted
+// base64) so that a send's payload is decoded straight from the frame body
+// instead of through an intermediate string.
+type wireRequest struct {
+	Type      string          `json:"type"`
+	Host      string          `json:"host"`
+	Port      int             `json:"port"`
+	TimeoutMs int64           `json:"timeoutMs"`
+	Data      json.RawMessage `json:"data"`
+	LanHost   *string         `json:"lanHost,omitempty"`
+}
+
+// Timffle: frameReader reads the session's frames into one body buffer (the
+// inbound limit bounds it) and decodes send payloads into one data buffer.
+// Both are reused: the body is only looked at until the next read (frames an
+// extra capability keeps are copied), and the protocol allows one send in
+// flight, so the previous payload has been written before the next one is
+// decoded (the caller claims the send slot before calling decodeSend).
+type frameReader struct {
+	r    io.Reader
+	body []byte
+	wire wireRequest
+	data []byte
+}
+
+// The buffer makes header and body one read for frames up to its size (game
+// packets are far smaller; a larger body is read straight into the body
+// buffer). It is kept modest: a process that only answers hello pays for it too.
+const inputBufferSize = 16 << 10
+
+func newFrameReader(r io.Reader) *frameReader {
+	return &frameReader{r: bufio.NewReaderSize(r, inputBufferSize)}
+}
+
+// read returns the next frame. The returned request's Data is empty for a
+// send; its payload is still in the frame and is decoded by decodeSend.
+func (f *frameReader) read() (request, error) {
 	var header [4]byte
-	if _, err := io.ReadFull(r, header[:]); err != nil {
+	if _, err := io.ReadFull(f.r, header[:]); err != nil {
 		if errors.Is(err, io.EOF) {
 			return request{}, io.EOF
 		}
@@ -88,16 +125,81 @@ func readFrame(r io.Reader) (request, error) {
 	if n == 0 || n > maxInbound {
 		return request{}, errInvalidFrame
 	}
-	body := make([]byte, n)
-	if _, err := io.ReadFull(r, body); err != nil {
+	if cap(f.body) < int(n) {
+		f.body = make([]byte, n)
+	}
+	body := f.body[:n]
+	if _, err := io.ReadFull(f.r, body); err != nil {
 		return request{}, errInvalidFrame
 	}
-	var req request
-	if err := json.Unmarshal(body, &req); err != nil || req.Type == "" {
+	// Unmarshal keeps fields the frame does not mention, so the struct is
+	// reset; the raw payload's capacity is kept so that it is not reallocated.
+	f.wire = wireRequest{Data: f.wire.Data[:0]}
+	if err := json.Unmarshal(body, &f.wire); err != nil || f.wire.Type == "" {
 		return request{}, errInvalidFrame
 	}
+	w := &f.wire
+	if string(w.Data) == "null" || string(w.Data) == `""` {
+		// Absent, null and empty all read as the empty string before.
+		w.Data = w.Data[:0]
+	}
+	req := request{Type: w.Type, Host: w.Host, Port: w.Port, TimeoutMs: w.TimeoutMs, LanHost: w.LanHost}
 	if extraHandles(req.Type) {
-		req.raw = body
+		// These frames outlive the next read.
+		req.raw = append(json.RawMessage(nil), body...)
+		if len(w.Data) != 0 {
+			if err := json.Unmarshal(w.Data, &req.Data); err != nil {
+				return request{}, errInvalidFrame
+			}
+		}
+	}
+	return req, nil
+}
+
+// hasData reports whether the last frame carried a data field.
+func (f *frameReader) hasData() bool { return len(f.wire.Data) != 0 }
+
+// decodeSend decodes the last frame's send payload into the shared data
+// buffer; see decodeSendData for what is accepted.
+func (f *frameReader) decodeSend() ([]byte, bool) {
+	raw := f.wire.Data
+	if len(raw) == 0 {
+		return nil, true
+	}
+	if len(raw) < 2 || raw[0] != '"' || raw[len(raw)-1] != '"' {
+		// Not a JSON string: Unmarshal into a string field failed before.
+		return nil, false
+	}
+	inner := raw[1 : len(raw)-1]
+	if bytes.IndexByte(inner, '\\') >= 0 {
+		// Escapes never come from the extension (base64 needs none); decode
+		// the string the general way rather than reproduce JSON's escaping.
+		var s string
+		if err := json.Unmarshal(raw, &s); err != nil {
+			return nil, false
+		}
+		return decodeSendData(s)
+	}
+	if f.data == nil {
+		// The longest encoding allowed in can decode to two bytes over maxSend
+		// (then rejected); Decode needs room for them.
+		f.data = make([]byte, base64.StdEncoding.DecodedLen(base64.StdEncoding.EncodedLen(maxSend)))
+	}
+	return decodeSendBytes(inner, f.data)
+}
+
+// readFrame reads one frame from a fresh reader (tests and the former entry
+// point); a send's payload is returned decoded into Data's place as before.
+func readFrame(r io.Reader) (request, error) {
+	f := newFrameReader(r)
+	req, err := f.read()
+	if err != nil {
+		return req, err
+	}
+	if f.hasData() {
+		if err := json.Unmarshal(f.wire.Data, &req.Data); err != nil {
+			return request{}, errInvalidFrame
+		}
 	}
 	return req, nil
 }
@@ -246,8 +348,9 @@ type inputEnd struct {
 // Violating that bound terminates the session rather than blocking the scanner.
 func inputLoop(in io.Reader, requests chan<- inputEvent, ended chan<- inputEnd, abort chan<- struct{}, stop <-chan struct{}, sendBusy *atomic.Bool) {
 	finish := func(e inputEnd) { ended <- e; close(abort) }
+	frames := newFrameReader(in)
 	for {
-		req, err := readFrame(in)
+		req, err := frames.read()
 		if err != nil {
 			if errors.Is(err, io.EOF) {
 				finish(inputEnd{silent: true})
@@ -269,7 +372,7 @@ func inputLoop(in io.Reader, requests chan<- inputEvent, ended chan<- inputEnd, 
 				return
 			}
 		}
-		if len(req.Host) > 255 || (req.Type != "open" && !extra && (req.Host != "" || req.Port != 0 || req.TimeoutMs != 0 || req.LanHost != nil)) || (req.Type != "send" && req.Data != "") {
+		if len(req.Host) > 255 || (req.Type != "open" && !extra && (req.Host != "" || req.Port != 0 || req.TimeoutMs != 0 || req.LanHost != nil)) || (req.Type != "send" && frames.hasData()) {
 			finish(inputEnd{err: errInvalidFrame, code: "invalid"})
 			return
 		}
@@ -285,17 +388,18 @@ func inputLoop(in io.Reader, requests chan<- inputEvent, ended chan<- inputEnd, 
 			}
 		}
 		if req.Type == "send" {
-			b, ok := decodeSendData(req.Data)
-			if !ok {
-				finish(inputEnd{err: errInvalidFrame, code: "invalid"})
-				return
-			}
+			// Claim the send slot first: once it is free, the previous payload
+			// has been written, so the shared decode buffer may be reused.
 			if !sendBusy.CompareAndSwap(false, true) {
 				finish(inputEnd{err: errFlowControl, code: "invalid"})
 				return
 			}
+			b, ok := frames.decodeSend()
+			if !ok {
+				finish(inputEnd{err: errInvalidFrame, code: "invalid"})
+				return
+			}
 			event.data = b
-			event.req.Data = "" // Do not retain the 1MiB input frame / encoded payload.
 		}
 		select {
 		case <-stop:
@@ -320,14 +424,23 @@ func inputLoop(in io.Reader, requests chan<- inputEvent, ended chan<- inputEnd, 
 // check, leaves exactly the inputs whose re-encoding reproduces them.
 func decodeSendData(data string) ([]byte, bool) {
 	// Check the encoded size before allocating a decode buffer.
-	if len(data) > base64.StdEncoding.EncodedLen(maxSend) || strings.ContainsAny(data, "\r\n") {
+	if len(data) > base64.StdEncoding.EncodedLen(maxSend) {
 		return nil, false
 	}
-	b, err := base64.StdEncoding.Strict().DecodeString(data)
-	if err != nil || len(b) > maxSend || len(data) != base64.StdEncoding.EncodedLen(len(b)) {
+	return decodeSendBytes([]byte(data), make([]byte, base64.StdEncoding.DecodedLen(len(data))))
+}
+
+// decodeSendBytes is decodeSendData over the encoded bytes, decoding into dst
+// (at least maxSend bytes, or DecodedLen of the input).
+func decodeSendBytes(data, dst []byte) ([]byte, bool) {
+	if len(data) > base64.StdEncoding.EncodedLen(maxSend) || bytes.ContainsAny(data, "\r\n") {
 		return nil, false
 	}
-	return b, true
+	n, err := base64.StdEncoding.Strict().Decode(dst, data)
+	if err != nil || n > maxSend || len(data) != base64.StdEncoding.EncodedLen(n) {
+		return nil, false
+	}
+	return dst[:n], true
 }
 
 type connectResult struct {

@@ -22,7 +22,12 @@
  * `{type: "attach", tab}`, which the helper hears as `ui_attached`. The
  * session ends when the helper or the tab page goes.
  */
-import { NATIVE_HOST_NAME, isCompatibleHello, type HelperReply } from "./socket-bridge-protocol";
+import {
+    NATIVE_HOST_NAME,
+    bytesToBase64,
+    isCompatibleHello,
+    type HelperReply,
+} from "./socket-bridge-protocol";
 import { isExtensionUI } from "./socket-bridge-background";
 
 export const EXTRA_UI_PORT = "extra-ui";
@@ -66,24 +71,25 @@ function post(port: chrome.runtime.Port | null, message: unknown): void {
     }
 }
 
-function toBase64(buffer: ArrayBuffer): string {
-    const bytes = new Uint8Array(buffer);
-    let binary = "";
-    const step = 0x8000;
-    for (let i = 0; i < bytes.length; i += step) {
-        binary += String.fromCharCode.apply(null, bytes.subarray(i, i + step) as unknown as number[]);
-    }
-    return btoa(binary);
-}
-
-/** A page message with `ArrayBuffer` values becomes a helper message with base64 strings. */
-function forNative(message: unknown): unknown {
+/**
+ * A page message with `ArrayBuffer` values becomes a helper message with base64
+ * strings (the socket bridge's encoder, native where the browser has it). A
+ * message without any is passed on as it is.
+ */
+export function forNative(message: unknown): unknown {
     if (typeof message !== "object" || message === null) {
         return message;
     }
+    const entries = Object.entries(message as Record<string, unknown>);
+    if (!entries.some(([, value]) => value instanceof ArrayBuffer)) {
+        return message;
+    }
     const out: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(message as Record<string, unknown>)) {
-        out[key] = value instanceof ArrayBuffer ? toBase64(value) : value;
+    for (const [key, value] of entries) {
+        out[key] =
+            value instanceof ArrayBuffer
+                ? bytesToBase64(new Uint8Array(value))
+                : value;
     }
     return out;
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/base64"
@@ -168,6 +169,138 @@ func BenchmarkReadFrame(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
+}
+
+// The session's steady state: one frameReader reads and decodes send frame
+// after send frame (the send slot is free again before each decode).
+func BenchmarkFrameReaderSend(b *testing.B) {
+	frame := encode(request{Type: "send", Data: benchSendData()})
+	src := bytes.NewReader(frame)
+	frames := newFrameReader(src)
+	b.SetBytes(int64(len(frame)))
+	b.ReportAllocs()
+	for b.Loop() {
+		src.Reset(frame)
+		if _, err := frames.read(); err != nil {
+			b.Fatal(err)
+		}
+		if _, ok := frames.decodeSend(); !ok {
+			b.Fatal("rejected")
+		}
+	}
+}
+
+// Every send payload decoded from a frame equals the former string decode;
+// the data field may be absent, null, a non-string, or carry JSON escapes.
+func TestFrameReaderDecodeMatchesReference(t *testing.T) {
+	frames := newFrameReader(nil)
+	decode := func(frame []byte) ([]byte, bool, error) {
+		frames.r = bufio.NewReader(bytes.NewReader(frame))
+		req, err := frames.read()
+		if err != nil {
+			return nil, false, err
+		}
+		if req.Data != "" {
+			t.Fatalf("read left the payload in Data: %d bytes", len(req.Data))
+		}
+		b, ok := frames.decodeSend()
+		return append([]byte(nil), b...), ok, nil
+	}
+	for _, data := range sendDataCorpus() {
+		got, ok, err := decode(encode(request{Type: "send", Data: data}))
+		if err != nil {
+			t.Fatalf("decodeSend(%q): %v", data, err)
+		}
+		want, wantOK := referenceSendData(data)
+		if ok != wantOK || !bytes.Equal(got, want) {
+			t.Errorf("decodeSend(%q) = %v %v, reference %v %v", data, len(got), ok, len(want), wantOK)
+		}
+		if frames.hasData() != (data != "") {
+			t.Errorf("hasData %v for %q", frames.hasData(), data)
+		}
+	}
+	// A payload the reader must not take from the frame as is.
+	escaped := []struct {
+		frame string
+		want  string
+	}{
+		{`{"type":"send","data":"AA=="}`, "AA=="},
+		{`{"type":"send","data":"AAEC\/w=="}`, "AAEC/w=="},
+		{`{"type":"send","data":"AA==\n"}`, "AA==\n"},
+	}
+	for _, e := range escaped {
+		got, ok, err := decode(rawFrame([]byte(e.frame)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, wantOK := referenceSendData(e.want)
+		if ok != wantOK || !bytes.Equal(got, want) {
+			t.Errorf("%s = %v %v, reference %v %v", e.frame, got, ok, want, wantOK)
+		}
+	}
+	// Absent and null both read as no data; other JSON values are not a payload.
+	for _, frame := range []string{`{"type":"ack"}`, `{"type":"ack","data":null}`} {
+		if _, _, err := decode(rawFrame([]byte(frame))); err != nil {
+			t.Fatal(err)
+		}
+		if frames.hasData() {
+			t.Errorf("hasData true for %s", frame)
+		}
+	}
+	for _, frame := range []string{`{"type":"send","data":123}`, `{"type":"send","data":["AA=="]}`, `{"type":"send","data":{}}`} {
+		_, ok, err := decode(rawFrame([]byte(frame)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok || !frames.hasData() {
+			t.Errorf("%s accepted", frame)
+		}
+	}
+	// The reused body buffer: a short frame after a long one, then a long one again.
+	long := encode(request{Type: "send", Data: benchSendData()})
+	for _, frame := range [][]byte{long, encode(request{Type: "send", Data: "AQID"}), long} {
+		got, ok, err := decode(frame)
+		if err != nil || !ok {
+			t.Fatal(err, ok)
+		}
+		var req request
+		if err := json.Unmarshal(frame[4:], &req); err != nil {
+			t.Fatal(err)
+		}
+		want, _ := referenceSendData(req.Data)
+		if !bytes.Equal(got, want) {
+			t.Fatalf("payload of a reused buffer differs (%d vs %d bytes)", len(got), len(want))
+		}
+	}
+	// A frame kept by an extra capability (none in this build) and the
+	// one-shot readFrame still carry the payload as a string.
+	req, err := readFrame(bytes.NewReader(encode(request{Type: "send", Data: "AQID"})))
+	if err != nil || req.Data != "AQID" {
+		t.Fatalf("readFrame: %v %q", err, req.Data)
+	}
+}
+
+// Two sends in a row reach the socket as written, the second one decoded
+// into the same buffer once the first has been written and acknowledged.
+func TestConsecutiveSendsDoNotShareBuffers(t *testing.T) {
+	opt, peer := pipeOptions(t)
+	c := start(t, opt)
+	c.open("127.0.0.1", 80)
+	for _, payload := range [][]byte{bytes.Repeat([]byte{0xAA}, 3000), bytes.Repeat([]byte{0x55, 0x01}, 700), {9, 8, 7}, bytes.Repeat([]byte{0xC3}, maxSend)} {
+		got := make([]byte, len(payload))
+		reading := make(chan error, 1)
+		go func() { _, err := io.ReadFull(peer, got); reading <- err }()
+		c.send(request{Type: "send", Data: base64.StdEncoding.EncodeToString(payload)})
+		c.expect("sent")
+		if err := <-reading; err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, payload) {
+			t.Fatalf("%d-byte send arrived changed", len(payload))
+		}
+	}
+	peer.Close()
+	c.terminal("")
 }
 
 // One data frame to Chrome: a full 32 KiB read chunk, encoded and framed.
