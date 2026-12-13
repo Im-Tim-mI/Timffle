@@ -238,11 +238,10 @@ pub trait FontLike<'gc> {
         let device_run = if self.font_type() == FontType::Device {
             match params.device_run {
                 DeviceRun::Known(run) => run,
-                DeviceRun::FromText => windows_metrics::run_fallback(
-                    self.primary_font().descriptor(),
-                    text,
-                    params.height,
-                ),
+                DeviceRun::FromText => self
+                    .primary_font()
+                    .windows()
+                    .and_then(|w| w.run_fallback(text, params.height)),
             }
         } else {
             None
@@ -257,12 +256,10 @@ pub trait FontLike<'gc> {
                 // Player on Windows gives the glyph (GDI's hinted advance, no
                 // kerning), whatever font draws it; see `font::windows_metrics`.
                 let windows_advance = if self.font_type() == FontType::Device {
-                    windows_metrics::device_advance_in(
-                        resolution.font.descriptor(),
-                        c,
-                        params.height,
-                        device_run,
-                    )
+                    resolution
+                        .font
+                        .windows()
+                        .and_then(|w| w.advance(c, params.height, device_run))
                 } else {
                     None
                 };

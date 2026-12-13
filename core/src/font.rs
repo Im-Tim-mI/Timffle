@@ -337,6 +337,11 @@ struct FontData {
     /// Fonts without a layout are used only to describe a font,
     /// not to provide glyphs.
     has_layout: bool,
+
+    /// Timffle: what the descriptor means in the Windows width table (family,
+    /// face), resolved on first use so neither `evaluate` nor `metrics` does it
+    /// per glyph; see `Font::windows`.
+    windows: std::cell::OnceCell<windows_metrics::ResolvedFont>,
 }
 
 impl<'gc> Font<'gc> {
@@ -357,6 +362,7 @@ impl<'gc> Font<'gc> {
                 descriptor,
                 font_type,
                 has_layout: true,
+                windows: std::cell::OnceCell::new(),
             },
         )))
     }
@@ -434,6 +440,7 @@ impl<'gc> Font<'gc> {
                 descriptor,
                 font_type,
                 has_layout: tag.layout.is_some(),
+                windows: std::cell::OnceCell::new(),
             },
         ))
     }
@@ -479,6 +486,7 @@ impl<'gc> Font<'gc> {
                 descriptor,
                 font_type: FontType::Device,
                 has_layout: true,
+                windows: std::cell::OnceCell::new(),
             },
         ))
     }
@@ -499,6 +507,7 @@ impl<'gc> Font<'gc> {
                 descriptor,
                 font_type,
                 has_layout: true,
+                windows: std::cell::OnceCell::new(),
             },
         ))
     }
@@ -540,6 +549,21 @@ impl<'gc> Font<'gc> {
         }
 
         true
+    }
+
+    /// Timffle: this font's place in the Windows width table (see
+    /// `windows_metrics`), resolved once per font; `None` while the table is
+    /// off (desktop, tests).
+    pub fn windows(&self) -> Option<windows_metrics::ResolvedFont> {
+        if !windows_metrics::enabled() {
+            return None;
+        }
+        Some(
+            *self
+                .0
+                .windows
+                .get_or_init(|| windows_metrics::resolve_descriptor(&self.0.descriptor)),
+        )
     }
 
     pub fn descriptor(&self) -> &FontDescriptor {
@@ -600,7 +624,7 @@ impl<'gc> FontLike<'gc> for Font<'gc> {
         let mut metrics = self.0.glyphs.metrics();
         // Timffle: device text takes Windows Flash's line metrics too.
         if self.0.font_type == FontType::Device {
-            metrics.windows_face = windows_metrics::Table::face_handle(&self.0.descriptor);
+            metrics.windows_face = self.windows().and_then(|w| w.face_handle());
         }
         metrics
     }

@@ -191,9 +191,8 @@ impl<'a, 'gc> LayoutBuilder<'a, 'gc> {
         end: usize,
         span: &TextSpan,
     ) -> Option<windows_metrics::RunFallback> {
-        let font = self.font_set?.primary_font();
-        let descriptor = font.descriptor();
-        if !windows_metrics::is_bitmap_font(descriptor) {
+        let windows = self.font_set?.primary_font().windows()?;
+        if !windows.is_bitmap() {
             return None;
         }
         let (group_start, group_end) = self.run_group;
@@ -206,8 +205,7 @@ impl<'a, 'gc> LayoutBuilder<'a, 'gc> {
         while run_end < group_end && !is_break(run_end) {
             run_end += 1;
         }
-        windows_metrics::run_fallback(
-            descriptor,
+        windows.run_fallback(
             &self.text[run_start..run_end],
             Twips::from_pixels(span.font.size),
         )

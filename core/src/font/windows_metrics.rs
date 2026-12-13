@@ -55,6 +55,11 @@ pub fn set_enabled(enabled: bool) {
     ENABLED.store(enabled, Ordering::Relaxed);
 }
 
+/// Whether [`set_enabled`] turned the widths on.
+pub fn enabled() -> bool {
+    ENABLED.load(Ordering::Relaxed)
+}
+
 static TABLE_BIN: &[u8] = include_bytes!("windows_metrics.bin");
 
 /// Smallest pixel size with hinted advances in the table.
@@ -250,7 +255,9 @@ impl Resolution {
 }
 
 struct Face {
-    name: String,
+    /// The lower-case family name, interned once at decode (the table lives for
+    /// the whole program) so lookups hand out the same `&'static str`.
+    name: &'static str,
     bold: bool,
     italic: bool,
     /// A face Windows synthesizes from `base` (GDI emboldening and/or
@@ -526,7 +533,7 @@ fn round_half_up(units: u32, ppem: u32, upm: u32) -> u32 {
 
 pub struct Table {
     faces: Vec<Face>,
-    by_family: HashMap<String, Vec<usize>>,
+    by_family: HashMap<&'static str, Vec<usize>>,
 }
 
 /// The decoded table (decoded on first use).
@@ -553,11 +560,16 @@ impl Table {
         }
         let count = r.u16()? as usize;
         let mut faces = Vec::with_capacity(count);
-        let mut by_family: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut by_family: HashMap<&'static str, Vec<usize>> = HashMap::new();
         let mut blocks = Vec::with_capacity(count);
         for _ in 0..count {
             let len = r.u8()? as usize;
-            let name = String::from_utf8_lossy(r.bytes(len)?).into_owned();
+            let name = String::from_utf8_lossy(r.bytes(len)?);
+            // Intern: the faces of one family share the key's allocation.
+            let name: &'static str = match by_family.get_key_value(name.as_ref()) {
+                Some((&key, _)) => key,
+                None => Box::leak(name.into_owned().into_boxed_str()),
+            };
             let flags = r.u8()?;
             let substitute = match r.u8()? {
                 0 => Substitute::Sans,
@@ -574,7 +586,7 @@ impl Table {
             }
             let base = r.u16()?;
             blocks.push((r.u32()? as usize, r.u32()? as usize));
-            by_family.entry(name.clone()).or_default().push(faces.len());
+            by_family.entry(name).or_default().push(faces.len());
             faces.push(Face {
                 name,
                 bold: flags & 1 != 0,
@@ -612,8 +624,8 @@ impl Table {
             other => other,
         };
         match self.by_family.get_key_value(canonical) {
-            // The key lives as long as the table (static); hand out that one.
-            Some((key, _)) => Resolution::Known(leak_static(key)),
+            // The key is the face's interned name (static); hand out that one.
+            Some((&key, _)) => Resolution::Known(key),
             None => Resolution::Missing,
         }
     }
@@ -622,28 +634,35 @@ impl Table {
     /// falls back to the regular face (with synthetic bold, see
     /// [`Self::advance`]).
     fn face(&self, family: &str, bold: bool, italic: bool) -> Option<(&Face, bool)> {
+        let handle = self.face_at(family, bold, italic)?;
+        Some((&self.faces[handle.index()], handle.synthetic_bold()))
+    }
+
+    /// [`Self::face`] as a [`FaceHandle`] (face index + synthetic bold), the
+    /// form a `Font` keeps so the choice is made once, not per glyph.
+    fn face_at(&self, family: &str, bold: bool, italic: bool) -> Option<FaceHandle> {
         let indices = self.by_family.get(family)?;
         let exact = indices
             .iter()
-            .map(|&i| &self.faces[i])
-            .find(|f| f.bold == bold && f.italic == italic);
-        if let Some(face) = exact {
-            return Some((face, false));
+            .copied()
+            .find(|&i| self.faces[i].bold == bold && self.faces[i].italic == italic);
+        if let Some(i) = exact {
+            return Some(FaceHandle::new(i, false));
         }
-        let same_weight = indices
-            .iter()
-            .map(|&i| &self.faces[i])
-            .find(|f| f.bold == bold);
-        if let Some(face) = same_weight {
-            return Some((face, false));
+        let same_weight = indices.iter().copied().find(|&i| self.faces[i].bold == bold);
+        if let Some(i) = same_weight {
+            return Some(FaceHandle::new(i, false));
         }
         let regular = indices
             .iter()
-            .map(|&i| &self.faces[i])
-            .find(|f| !f.bold && !f.italic)?;
+            .copied()
+            .find(|&i| !self.faces[i].bold && !self.faces[i].italic)?;
         // Bold wanted, no bold face: GDI emboldens and widens by a pixel,
         // unless the face is heavier than bold already (Arial Black).
-        Some((regular, bold && !regular.is_heavy()))
+        Some(FaceHandle::new(
+            regular,
+            bold && !self.faces[regular].is_heavy(),
+        ))
     }
 
     /// GDI's ascent and descent (pixels) for `family` at `ppem`: the face's
@@ -667,13 +686,7 @@ impl Table {
         if !ENABLED.load(Ordering::Relaxed) {
             return None;
         }
-        let table = table();
-        let family = table.resolve(descriptor.name()).family();
-        let (face, synthetic_bold) = table.face(family, descriptor.bold(), descriptor.italic())?;
-        let index = table.faces.iter().position(|f| std::ptr::eq(f, face))?;
-        Some(FaceHandle(
-            index as u16 | if synthetic_bold { 0x8000 } else { 0 },
-        ))
+        resolve_descriptor(descriptor).face
     }
 
     /// Which browser family should draw a Windows font the browser lacks.
@@ -694,7 +707,24 @@ impl Table {
         c: char,
         ppem: u32,
     ) -> Option<u32> {
-        let (face, synthetic_bold) = self.face(family, bold, italic)?;
+        let handle = self.face_at(family, bold, italic)?;
+        self.advance_with(handle, family, bold, italic, c, ppem)
+    }
+
+    /// [`Self::advance`] with the family's face for the style already chosen
+    /// (`handle` = `face_at(family, bold, italic)`); `family`, `bold` and
+    /// `italic` still decide the fallback rules.
+    fn advance_with(
+        &self,
+        handle: FaceHandle,
+        family: &str,
+        bold: bool,
+        italic: bool,
+        c: char,
+        ppem: u32,
+    ) -> Option<u32> {
+        let face = &self.faces[handle.index()];
+        let synthetic_bold = handle.synthetic_bold();
         if bold && italic && !(face.bold && face.italic && !face.synthetic) {
             // Bold italic without a real bold italic face, of a family whose
             // italic (or bold) Windows synthesizes: GDI applies both, and the
@@ -906,33 +936,116 @@ impl Table {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FaceHandle(u16);
 
+impl FaceHandle {
+    fn new(index: usize, synthetic_bold: bool) -> Self {
+        Self(index as u16 | if synthetic_bold { 0x8000 } else { 0 })
+    }
+
+    fn index(self) -> usize {
+        usize::from(self.0 & 0x7FFF)
+    }
+
+    fn synthetic_bold(self) -> bool {
+        self.0 & 0x8000 != 0
+    }
+}
+
+/// What a device font's descriptor means in the table, worked out once per
+/// `Font` (see `Font::windows`) instead of per glyph: the family Windows Flash
+/// uses for its name, the text's style, and the face that serves the style.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResolvedFont {
+    family: &'static str,
+    bold: bool,
+    italic: bool,
+    face: Option<FaceHandle>,
+}
+
+/// The table's view of `descriptor` (not gated by the enable switch; the
+/// callers are).
+pub fn resolve_descriptor(descriptor: &FontDescriptor) -> ResolvedFont {
+    let table = table();
+    let family = table.resolve(descriptor.name()).family();
+    let (bold, italic) = (descriptor.bold(), descriptor.italic());
+    ResolvedFont {
+        family,
+        bold,
+        italic,
+        face: table.face_at(family, bold, italic),
+    }
+}
+
+impl ResolvedFont {
+    /// The face for [`line_metrics_for`]; `None` when the family has no face.
+    pub fn face_handle(self) -> Option<FaceHandle> {
+        self.face
+    }
+
+    /// Whether the font is Windows' bitmap Courier, whose text is laid out run
+    /// by run (see [`Self::run_fallback`]).
+    pub fn is_bitmap(self) -> bool {
+        self.family == BITMAP_FAMILY
+    }
+
+    /// The font Windows Flash sets a whole run of this font's text in instead:
+    /// bitmap Courier with a character outside ASCII in the run (see
+    /// [`BITMAP_FAMILY`]). `None` for every other font, or a plain-ASCII run.
+    pub fn run_fallback(self, text: &WStr, height: Twips) -> Option<RunFallback> {
+        if !self.is_bitmap() {
+            return None;
+        }
+        let ppem = height.to_pixels().round();
+        if !(1.0..=4096.0).contains(&ppem) {
+            return None;
+        }
+        let first = text
+            .chars()
+            .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+            .find(|&c| u32::from(c) >= 0x80)?;
+        Some(RunFallback {
+            family: bitmap_fallback_family(first),
+            ppem: (ppem as u32).max(BITMAP_MIN_FALLBACK_PPEM),
+        })
+    }
+
+    /// The advance Windows Flash gives `c` in this font at `height` (the font
+    /// size), rounded to whole pixels, or `None` when the table does not know;
+    /// in a run set in `run`'s fallback font, every glyph (ASCII included)
+    /// takes that font's width at the run's size.
+    pub fn advance(self, c: char, height: Twips, run: Option<RunFallback>) -> Option<Twips> {
+        let table = table();
+        let px = if let Some(run) = run {
+            table.advance(run.family, self.bold, self.italic, c, run.ppem)?
+        } else {
+            let ppem = height.to_pixels().round();
+            if !(1.0..=4096.0).contains(&ppem) {
+                return None;
+            }
+            table.advance_with(
+                self.face?,
+                self.family,
+                self.bold,
+                self.italic,
+                c,
+                ppem as u32,
+            )?
+        };
+        Some(Twips::from_pixels(f64::from(px)))
+    }
+}
+
 /// GDI's ascent and descent at `height` (whole pixels, as Twips) for the face.
 pub fn line_metrics_for(handle: FaceHandle, height: Twips) -> Option<(Twips, Twips)> {
     let ppem = height.to_pixels().round();
     if !(1.0..=4096.0).contains(&ppem) {
         return None;
     }
-    let face = table().faces.get(usize::from(handle.0 & 0x7FFF))?;
-    let (a, d) = face.line_metrics(ppem as u32, handle.0 & 0x8000 != 0)?;
+    let face = table().faces.get(handle.index())?;
+    let (a, d) = face.line_metrics(ppem as u32, handle.synthetic_bold())?;
     Some((
         Twips::from_pixels(f64::from(a)),
         Twips::from_pixels(f64::from(d)),
     ))
-}
-
-fn leak_static(key: &str) -> &'static str {
-    // Keys of the global table live for the whole program; the table is only
-    // ever built once (see `table()`).
-    // SAFETY-free alternative to unsafe lifetime extension: intern the names.
-    static NAMES: OnceLock<std::sync::Mutex<HashMap<String, &'static str>>> = OnceLock::new();
-    let names = NAMES.get_or_init(Default::default);
-    let mut names = names.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(s) = names.get(key) {
-        return s;
-    }
-    let s: &'static str = Box::leak(key.to_owned().into_boxed_str());
-    names.insert(key.to_owned(), s);
-    s
 }
 
 /// CJK unified ideographs and compatibility ideographs: 1 em in every font.
@@ -979,102 +1092,21 @@ fn is_greek_or_cyrillic(c: char) -> bool {
 
 /// The advance Windows Flash gives `c` in the device font `descriptor` at
 /// `height` (the font size), rounded to whole pixels, or `None` when the
-/// table does not know; sizes are whole pixels in Flash.
-pub fn device_advance(descriptor: &FontDescriptor, c: char, height: Twips) -> Option<Twips> {
-    if !ENABLED.load(Ordering::Relaxed) {
-        return None;
-    }
-    lookup_device_advance(descriptor, c, height)
-}
-
-/// [`device_advance`] without the enable switch.
+/// table does not know; sizes are whole pixels in Flash. Resolves the
+/// descriptor afresh: `Font::windows` keeps the resolution for the hot path.
+#[cfg(test)]
 fn lookup_device_advance(descriptor: &FontDescriptor, c: char, height: Twips) -> Option<Twips> {
-    let ppem = height.to_pixels().round();
-    if !(1.0..=4096.0).contains(&ppem) {
-        return None;
-    }
-    let table = table();
-    let family = table.resolve(descriptor.name()).family();
-    table
-        .advance(
-            family,
-            descriptor.bold(),
-            descriptor.italic(),
-            c,
-            ppem as u32,
-        )
-        .map(|px| Twips::from_pixels(f64::from(px)))
+    resolve_descriptor(descriptor).advance(c, height, None)
 }
 
-/// Whether `descriptor` names Windows' bitmap Courier, whose text is laid out
-/// run by run (see [`run_fallback`]); `false` when the switch is off.
-pub fn is_bitmap_font(descriptor: &FontDescriptor) -> bool {
-    ENABLED.load(Ordering::Relaxed) && table().resolve(descriptor.name()).family() == BITMAP_FAMILY
-}
-
-/// The font Windows Flash sets a whole run of device text in instead of the
-/// requested one: bitmap Courier with a character outside ASCII in the run
-/// (see [`BITMAP_FAMILY`]). `None` for every other font, or when the run is
-/// plain ASCII, or when the switch is off.
-pub fn run_fallback(
-    descriptor: &FontDescriptor,
-    text: &WStr,
-    height: Twips,
-) -> Option<RunFallback> {
-    if !ENABLED.load(Ordering::Relaxed) {
-        return None;
-    }
-    lookup_run_fallback(descriptor, text, height)
-}
-
-/// [`run_fallback`] without the enable switch.
+/// [`ResolvedFont::run_fallback`] for a descriptor, resolved afresh.
+#[cfg(test)]
 fn lookup_run_fallback(
     descriptor: &FontDescriptor,
     text: &WStr,
     height: Twips,
 ) -> Option<RunFallback> {
-    let table = table();
-    if table.resolve(descriptor.name()).family() != BITMAP_FAMILY {
-        return None;
-    }
-    let ppem = height.to_pixels().round();
-    if !(1.0..=4096.0).contains(&ppem) {
-        return None;
-    }
-    let first = text
-        .chars()
-        .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
-        .find(|&c| u32::from(c) >= 0x80)?;
-    Some(RunFallback {
-        family: bitmap_fallback_family(first),
-        ppem: (ppem as u32).max(BITMAP_MIN_FALLBACK_PPEM),
-    })
-}
-
-/// [`device_advance`] for a glyph of a run that Windows Flash set in `run`'s
-/// fallback font (every glyph of the run, ASCII included, takes that font's
-/// width at the run's size); without a run fallback, the glyph's own font.
-pub fn device_advance_in(
-    descriptor: &FontDescriptor,
-    c: char,
-    height: Twips,
-    run: Option<RunFallback>,
-) -> Option<Twips> {
-    let Some(run) = run else {
-        return device_advance(descriptor, c, height);
-    };
-    if !ENABLED.load(Ordering::Relaxed) {
-        return None;
-    }
-    table()
-        .advance(
-            run.family,
-            descriptor.bold(),
-            descriptor.italic(),
-            c,
-            run.ppem,
-        )
-        .map(|px| Twips::from_pixels(f64::from(px)))
+    resolve_descriptor(descriptor).run_fallback(text, height)
 }
 
 /// The v6 deltas section: per glyph (column) a 250-bit size bitmap, then each
@@ -1763,6 +1795,158 @@ mod tests {
             "tfwm memory: table() {decode:?} (+{} kB RSS); 4 fonts x 2 styles first lookups {lookups:?} (+{} kB RSS); sum {sum}",
             rss1.saturating_sub(rss0),
             rss_kb().saturating_sub(rss1)
+        );
+    }
+
+    /// Sizes for [`tfwm_dump_resolved`]: every size up to 40 px, then a sample.
+    fn resolved_ppems() -> Vec<u32> {
+        (1..=40)
+            .chain([48, 56, 64, 72, 96, 128, 160, 200, 255, 256, 300, 1000])
+            .collect()
+    }
+
+    /// Characters outside a face's own glyphs that exercise the fallback rules.
+    const RESOLVED_EXTRA: &str = "漢字あアｱＡ１、。안녕ภาษาไทยαβЖж→•\u{A0}\u{E000}\u{FFFD}";
+
+    /// `TFWM_RESOLVED=<file> cargo test --release -p ruffle_core tfwm_dump_resolved -- --ignored`
+    /// One line per (family, style): a SHA-256 over the advance the device-text
+    /// path gives every glyph of the face plus [`RESOLVED_EXTRA`] at every size
+    /// of [`resolved_ppems`], and the run fallback of a few runs. Compared
+    /// across builds (the file is byte-identical when the path's results are).
+    #[test]
+    #[ignore]
+    fn tfwm_dump_resolved() {
+        use crate::string::WString;
+        use sha2::{Digest, Sha256};
+        use std::io::Write;
+        let Ok(path) = std::env::var("TFWM_RESOLVED") else {
+            return;
+        };
+        let table = table();
+        // (Owned names: the dump also builds on sources where `Face::name` is a `String`.)
+        let mut families: Vec<String> = Vec::new();
+        for face in &table.faces {
+            if !families.iter().any(|n| n == &*face.name) {
+                families.push(face.name.to_string());
+            }
+        }
+        families.push("NoSuchFontXyz".to_string());
+        let runs: [&str; 4] = ["plain ascii", "a漢b", "ภาษาไทย", "αβγ"];
+        let mut out = std::io::BufWriter::new(std::fs::File::create(&path).unwrap());
+        for family in families {
+            let mut chars: Vec<char> = table
+                .faces
+                .iter()
+                .filter(|f| *f.name == *family)
+                .flat_map(|f| f.body().code_points.iter().copied())
+                .filter_map(|cp| char::from_u32(u32::from(cp)))
+                .collect();
+            chars.extend(RESOLVED_EXTRA.chars());
+            chars.sort_unstable();
+            chars.dedup();
+            for (bold, italic) in [(false, false), (true, false), (false, true), (true, true)] {
+                let d = FontDescriptor::from_parts(&family, bold, italic);
+                let mut hash = Sha256::new();
+                let mut known = 0u32;
+                for &c in &chars {
+                    for &ppem in &resolved_ppems() {
+                        let a = lookup_device_advance(&d, c, Twips::from_pixels(f64::from(ppem)));
+                        known += u32::from(a.is_some());
+                        hash.update(a.map_or(-1, |t| t.get()).to_le_bytes());
+                    }
+                }
+                for run in runs {
+                    let text = WString::from_utf8(run);
+                    for ppem in [8u32, 12, 14, 20] {
+                        let r = lookup_run_fallback(&d, &text, Twips::from_pixels(f64::from(ppem)));
+                        hash.update(format!("{r:?}").as_bytes());
+                    }
+                }
+                writeln!(
+                    out,
+                    "{family}\tbold={}\titalic={}\tchars={}\tknown={known}\t{:x}",
+                    u8::from(bold),
+                    u8::from(italic),
+                    chars.len(),
+                    hash.finalize()
+                )
+                .unwrap();
+            }
+        }
+    }
+
+    /// `cargo test --release -p ruffle_core tfwm_bench_per_glyph -- --ignored --nocapture`
+    /// The per-glyph device-text path on a 2,000-character Latin text in Arial
+    /// 14 px, 100 passes, and `Table::face_handle` 100,000 times (what
+    /// `metrics()` did per call).
+    #[test]
+    #[ignore]
+    fn tfwm_bench_per_glyph() {
+        let text: String = "The quick brown fox jumps over the lazy dog, 0123456789; "
+            .chars()
+            .cycle()
+            .take(2000)
+            .collect();
+        let d = FontDescriptor::from_parts("Arial", false, false);
+        let h = Twips::from_pixels(14.0);
+        // The bench runs alone (`--ignored` filter): the gated `face_handle`
+        // must do its work.
+        set_enabled(true);
+        // Warm the face.
+        let _ = lookup_device_advance(&d, 'a', h);
+        let start = std::time::Instant::now();
+        let mut sum = 0i64;
+        for _ in 0..100 {
+            for c in text.chars() {
+                sum += i64::from(lookup_device_advance(&d, c, h).map_or(0, |t| t.get()));
+            }
+        }
+        let fresh = start.elapsed();
+        let start = std::time::Instant::now();
+        let mut handles = 0usize;
+        for _ in 0..100_000 {
+            handles += usize::from(Table::face_handle(&d).is_some());
+        }
+        let face_handle = start.elapsed();
+        eprintln!(
+            "tfwm bench: 200,000 glyphs resolved per glyph {fresh:?} ({:.0} ns/glyph); face_handle x100,000 {face_handle:?} ({:.0} ns/call); sum {sum} handles {handles}",
+            fresh.as_nanos() as f64 / 200_000.0,
+            face_handle.as_nanos() as f64 / 100_000.0
+        );
+    }
+
+    /// The same 200,000 glyphs through a `ResolvedFont` kept per font (the path
+    /// `evaluate` takes now) and its `face_handle`.
+    #[test]
+    #[ignore]
+    fn tfwm_bench_per_glyph_resolved() {
+        let text: String = "The quick brown fox jumps over the lazy dog, 0123456789; "
+            .chars()
+            .cycle()
+            .take(2000)
+            .collect();
+        let d = FontDescriptor::from_parts("Arial", false, false);
+        let h = Twips::from_pixels(14.0);
+        let resolved = resolve_descriptor(&d);
+        let _ = resolved.advance('a', h, None);
+        let start = std::time::Instant::now();
+        let mut sum = 0i64;
+        for _ in 0..100 {
+            for c in text.chars() {
+                sum += i64::from(resolved.advance(c, h, None).map_or(0, |t| t.get()));
+            }
+        }
+        let cached = start.elapsed();
+        let start = std::time::Instant::now();
+        let mut handles = 0usize;
+        for _ in 0..100_000 {
+            handles += usize::from(std::hint::black_box(resolved).face_handle().is_some());
+        }
+        let face_handle = start.elapsed();
+        eprintln!(
+            "tfwm bench: 200,000 glyphs via ResolvedFont {cached:?} ({:.0} ns/glyph); face_handle x100,000 {face_handle:?} ({:.0} ns/call); sum {sum} handles {handles}",
+            cached.as_nanos() as f64 / 200_000.0,
+            face_handle.as_nanos() as f64 / 100_000.0
         );
     }
 }
