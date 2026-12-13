@@ -71,3 +71,4 @@ done
 cp ../../tests/tests/swfs/avm2/netstream_seek_flv/test_video.flv bin/s1buffer.flv
 cp ../../tests/tests/swfs/avm2/netstream_play_flv/test_video.flv bin/s1audio.flv
 ./build.sh S1Buffer s1buffer -swf-version 17
+./build.sh S2UrlStream s2urlstream -swf-version 17

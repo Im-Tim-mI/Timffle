@@ -1,0 +1,35 @@
+# test=s2urlstream
+
+== 4 MB read only at complete
+A open: connected=true bytesAvailable=0
+A complete: connected=true bytesTotal=4194304 lastLoaded=4194304 lastLoaded==total=true availableAtEnd==total-consumedBefore=true
+A order=open,progress,httpStatus(200),complete
+A progressive=true nonMonotonic=0 accountingErrors=0 consumed=4194304 badBytes=0
+~ A progressCount=513 maxPerFrame=154 framesWithProgress=4
+
+== 4 MB read as it arrives (up to 50000 bytes per progress)
+B open: connected=true bytesAvailable=0
+B complete: connected=true bytesTotal=4194304 lastLoaded=4194304 lastLoaded==total=true availableAtEnd==total-consumedBefore=true
+B order=open,progress,httpStatus(200),complete
+B progressive=true nonMonotonic=0 accountingErrors=0 consumed=4194304 badBytes=0
+~ B progressCount=513 maxPerFrame=164 framesWithProgress=3
+
+== two streams at once (4 MB and 1 MB)
+D open: connected=true bytesAvailable=0
+D complete: connected=true bytesTotal=1048576 lastLoaded=1048576 lastLoaded==total=true availableAtEnd==total-consumedBefore=true
+D order=open,progress,httpStatus(200),complete
+D progressive=true nonMonotonic=0 accountingErrors=0 consumed=1048576 badBytes=0
+~ D progressCount=128 maxPerFrame=23 framesWithProgress=8
+C open: connected=true bytesAvailable=0
+C complete: connected=true bytesTotal=4194304 lastLoaded=4194304 lastLoaded==total=true availableAtEnd==total-consumedBefore=true
+C order=open,progress,httpStatus(200),complete
+C progressive=true nonMonotonic=0 accountingErrors=0 consumed=4194304 badBytes=0
+~ C progressCount=513 maxPerFrame=72 framesWithProgress=8
+both ended; smaller first=true
+
+== load() again inside the first progress (1 MB, 20 ms chunks -> 4 KB)
+first progress of the 1 MB load: bytesAvailable>0=true -> load() 4 KB
+right after load(): connected=true bytesAvailable=0
+complete: bytesAvailable=4096 (4096 = only the second download's bytes)
+order=open,progress,open,progress,httpStatus(200),complete bytesTotal values seen=[1048576][4096] bytesAvailable=4096
+# done
