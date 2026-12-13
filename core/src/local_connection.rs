@@ -97,7 +97,13 @@ pub enum QueuedMessageKind<'gc> {
 }
 
 impl<'gc> QueuedMessageKind<'gc> {
-    pub fn deliver(self, source: LocalConnectionKind<'gc>, context: &mut UpdateContext<'gc>) {
+    /// Delivers the message, or returns it when it must wait another frame for
+    /// a receiver (Timffle, see `LocalConnections::send`).
+    pub fn deliver(
+        self,
+        source: LocalConnectionKind<'gc>,
+        context: &mut UpdateContext<'gc>,
+    ) -> Option<QueuedMessage<'gc>> {
         match self {
             QueuedMessageKind::Failure => {
                 source.send_status(istr!(context, "error"), context);
@@ -118,7 +124,7 @@ impl<'gc> QueuedMessageKind<'gc> {
                         && !receiver_object.accepts_sender(&sender_url)
                     {
                         source.send_status(istr!(context, "error"), context);
-                        return;
+                        return None;
                     }
                     let level = if listened_at_send {
                         istr!(context, "status")
@@ -128,7 +134,7 @@ impl<'gc> QueuedMessageKind<'gc> {
                     source.send_status(level, context);
                     receiver.run_method(context, method_name, arguments);
                 } else if retries_left > 0 {
-                    context.local_connections.messages.push(QueuedMessage {
+                    return Some(QueuedMessage {
                         source,
                         kind: QueuedMessageKind::Message {
                             listened_at_send,
@@ -144,6 +150,7 @@ impl<'gc> QueuedMessageKind<'gc> {
                 }
             }
         }
+        None
     }
 }
 
@@ -280,8 +287,20 @@ impl<'gc> LocalConnections<'gc> {
             return;
         }
 
-        for message in std::mem::take(&mut context.local_connections.messages) {
-            message.kind.deliver(message.source, context);
+        // Timffle: messages are delivered strictly in send order, like Flash
+        // Player's one-at-a-time queue: when a message has to wait another
+        // frame for its receiver, the messages sent after it wait with it
+        // instead of overtaking it (their `status`/`error` events would
+        // otherwise all precede its `error`; difftest t2localconn).
+        let mut pending = std::mem::take(&mut context.local_connections.messages).into_iter();
+        while let Some(message) = pending.next() {
+            if let Some(waiting) = message.kind.deliver(message.source, context) {
+                let mut held = vec![waiting];
+                held.extend(pending);
+                held.append(&mut context.local_connections.messages);
+                context.local_connections.messages = held;
+                break;
+            }
         }
     }
 
