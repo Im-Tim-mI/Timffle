@@ -307,13 +307,22 @@ func outputLoop(out io.Writer, frames <-chan outputFrame, stop <-chan struct{}) 
 	}
 }
 
-func sendFrame(out chan<- outputFrame, value any, timeout time.Duration, abort <-chan struct{}) error {
+// Timffle: a stopped timer that a session re-arms with Reset for each use
+// (output, write and ack deadlines) instead of allocating one per message.
+// go.mod is ≥ 1.23, so Stop/Reset never leave a stale tick in the channel.
+func newStoppedTimer() *time.Timer {
+	t := time.NewTimer(time.Hour)
+	t.Stop()
+	return t
+}
+
+func sendFrame(out chan<- outputFrame, value any, timeout time.Duration, abort <-chan struct{}, timer *time.Timer) error {
 	frame, err := encodeFrame(value)
 	if err != nil {
 		return err
 	}
 	done := make(chan error, 1)
-	timer := time.NewTimer(timeout)
+	timer.Reset(timeout)
 	defer timer.Stop()
 	select {
 	case out <- outputFrame{frame, done}:
@@ -493,12 +502,13 @@ func serve(in io.Reader, out io.Writer, opt options) error {
 	var ending *inputEnd
 	var outputDead bool
 	var errorSent, closedSent bool
+	outputTimer := newStoppedTimer()
 	emit := func(value any) error {
 		interrupted := (<-chan struct{})(abort)
 		if ending != nil {
 			interrupted = nil
 		}
-		err := sendFrame(output, value, opt.outputTimeout, interrupted)
+		err := sendFrame(output, value, opt.outputTimeout, interrupted, outputTimer)
 		if err != nil && !errors.Is(err, context.Canceled) {
 			outputDead = true
 		}
@@ -546,6 +556,8 @@ func serve(in io.Reader, out io.Writer, opt options) error {
 	reads := make(chan readResult, 1)
 	writes := make(chan error, 1)
 	var greeted, opening, writing bool
+	// Timffle: the ack and write timers are created once the socket is open and
+	// re-armed per chunk; a hello-only process never allocates them (N2).
 	var ackTimer *time.Timer
 	var ackDeadline <-chan time.Time
 	var writeTimer *time.Timer
@@ -560,31 +572,68 @@ func serve(in io.Reader, out io.Writer, opt options) error {
 			writeTimer.Stop()
 		}
 	}()
-	// One read is in flight at a time, and the next is only started (after
+	// One read is in flight at a time, and the next is only permitted (after
 	// opened, or after an ack) once the previous chunk has been encoded into
 	// its frame, so a single buffer serves the whole session.
-	// It is allocated on the first read, so a process that only answers hello
-	// never pays for it.
-	var readBuf []byte
+	// Timffle: one reader and one writer goroutine per connection, started when
+	// the socket opens, instead of a goroutine per read and per write (N2). The
+	// reader waits for a permit; the writer waits for a payload. Both end with
+	// the context, which also closes the socket and so interrupts a blocked
+	// Read/Write. The buffer is allocated by the reader, so a process that only
+	// answers hello never pays for it.
+	readPermit := make(chan struct{}, 1)
+	writeJobs := make(chan []byte, 1)
 	readNext := func() {
-		c := conn
-		if readBuf == nil {
-			readBuf = make([]byte, readChunk)
-		}
-		buf := readBuf
-		connectionWG.Add(1)
+		// Never blocks: a permit is only granted after the previous chunk's
+		// result was consumed (opened, or ack while waitingAck).
+		readPermit <- struct{}{}
+	}
+	startConnLoops := func(c net.Conn) {
+		connectionWG.Add(2)
 		go func() {
 			defer connectionWG.Done()
-			n, err := c.Read(buf)
-			if n < 0 || n > len(buf) {
-				n, err = 0, io.ErrUnexpectedEOF
+			buf := make([]byte, readChunk)
+			for {
+				select {
+				case <-readPermit:
+				case <-ctx.Done():
+					return
+				}
+				n, err := c.Read(buf)
+				if n < 0 || n > len(buf) {
+					n, err = 0, io.ErrUnexpectedEOF
+				}
+				if n == 0 && err == nil {
+					err = io.ErrNoProgress
+				}
+				select {
+				case reads <- readResult{buf[:n], err}:
+				case <-ctx.Done():
+					return
+				}
 			}
-			if n == 0 && err == nil {
-				err = io.ErrNoProgress
-			}
-			select {
-			case reads <- readResult{buf[:n], err}:
-			case <-ctx.Done():
+		}()
+		go func() {
+			defer connectionWG.Done()
+			for {
+				var data []byte
+				select {
+				case data = <-writeJobs:
+				case <-ctx.Done():
+					return
+				}
+				err := c.SetWriteDeadline(time.Now().Add(opt.writeTimeout))
+				if err == nil {
+					err = writeAll(c, data)
+				}
+				if err == nil {
+					err = c.SetWriteDeadline(time.Time{})
+				}
+				select {
+				case writes <- err:
+				case <-ctx.Done():
+					return
+				}
 			}
 		}()
 	}
@@ -637,27 +686,12 @@ func serve(in io.Reader, out io.Writer, opt options) error {
 					return finish("invalid", errFlowControl)
 				}
 				writing = true
-				c := conn
-				data := event.data
 				// Wall-clock timer in addition to SetWriteDeadline: this also bounds a
 				// broken/injected Conn which ignores deadlines but honors Close.
-				writeTimer = time.NewTimer(opt.writeTimeout)
+				writeTimer.Reset(opt.writeTimeout)
 				writeDeadline = writeTimer.C
-				connectionWG.Add(1)
-				go func() {
-					defer connectionWG.Done()
-					err := c.SetWriteDeadline(time.Now().Add(opt.writeTimeout))
-					if err == nil {
-						err = writeAll(c, data)
-					}
-					if err == nil {
-						err = c.SetWriteDeadline(time.Time{})
-					}
-					select {
-					case writes <- err:
-					case <-ctx.Done():
-					}
-				}()
+				// Never blocks: writing guards a single job in flight.
+				writeJobs <- event.data
 			case "ack":
 				if !waitingAck {
 					return finish("invalid", errFlowControl)
@@ -696,6 +730,9 @@ func serve(in io.Reader, out io.Writer, opt options) error {
 			// it before any output, so stdin EOF also interrupts a blocked stdout.
 			connectionWG.Add(1)
 			go func(c net.Conn) { defer connectionWG.Done(); <-ctx.Done(); _ = c.Close() }(conn)
+			ackTimer = newStoppedTimer()
+			writeTimer = newStoppedTimer()
+			startConnLoops(conn)
 			if err := emit(typeMessage{Type: "opened"}); err != nil {
 				if absorbEnd() {
 					return finish(ending.code, ending.err)
@@ -716,7 +753,7 @@ func serve(in io.Reader, out io.Writer, opt options) error {
 					}
 					return err
 				}
-				ackTimer = time.NewTimer(opt.ackTimeout)
+				ackTimer.Reset(opt.ackTimeout)
 				ackDeadline = ackTimer.C
 			} else if errors.Is(result.err, io.EOF) {
 				return finish("", nil)
