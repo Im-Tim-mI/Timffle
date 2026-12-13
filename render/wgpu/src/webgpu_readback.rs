@@ -25,7 +25,7 @@
 
 use crate::backend::ActiveFrame;
 use crate::descriptors::Descriptors;
-use crate::readback_layout::{gather, passes, texel_kind, Params, Pass};
+use crate::readback_layout::{Params, Pass, gather, passes, texel_kind};
 use ruffle_render::bitmap::PixelRegion;
 use std::sync::Mutex;
 use wasm_bindgen::{JsCast, JsValue};

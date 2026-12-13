@@ -4,6 +4,7 @@ use crate::descriptors::Descriptors;
 use crate::globals::Globals;
 use crate::surface::bounds::{SurfaceRect, Touched};
 use crate::utils::run_copy_pipeline;
+use fnv::FnvHashMap;
 use std::cell::{OnceCell, RefCell};
 use std::sync::Arc;
 
@@ -263,6 +264,14 @@ pub struct CommandTarget {
     render_target_mode: RenderTargetMode,
     /// Timffle: see [`Dirty`]. Only meaningful when there is a resolve buffer.
     dirty: RefCell<Dirty>,
+    /// Timffle: the bind group `resolve.wgsl` reads the frame buffer through,
+    /// made by the first partial resolve and reused by every later one.
+    resolve_bind_group: OnceCell<wgpu::BindGroup>,
+    /// Timffle: complex-blend bind groups by (parent view, child view); the
+    /// child textures come from the pool, so successive blends of the same
+    /// size read the same texture and reuse the group instead of creating one
+    /// per blend (a JS call each on the browser backends).
+    blend_bind_groups: RefCell<FnvHashMap<(wgpu::TextureView, wgpu::TextureView), wgpu::BindGroup>>,
 }
 
 impl CommandTarget {
@@ -385,7 +394,49 @@ impl CommandTarget {
             color_needs_clear: OnceCell::new(),
             render_target_mode,
             dirty: RefCell::new(dirty),
+            resolve_bind_group: OnceCell::new(),
+            blend_bind_groups: RefCell::new(FnvHashMap::default()),
         }
+    }
+
+    /// Timffle: the bind group for a complex blend that reads the parent
+    /// pixels from `parent` and the blended child from `child` (bind group 1
+    /// of the blend pipelines), cached for the life of this target.
+    pub fn blend_bind_group(
+        &self,
+        descriptors: &Descriptors,
+        parent: &wgpu::TextureView,
+        child: &wgpu::TextureView,
+        label: Option<&str>,
+    ) -> wgpu::BindGroup {
+        self.blend_bind_groups
+            .borrow_mut()
+            .entry((parent.clone(), child.clone()))
+            .or_insert_with(|| {
+                descriptors
+                    .device
+                    .create_bind_group(&wgpu::BindGroupDescriptor {
+                        label,
+                        layout: &descriptors.bind_layouts.blend,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: wgpu::BindingResource::TextureView(parent),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::TextureView(child),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 2,
+                                resource: wgpu::BindingResource::Sampler(
+                                    descriptors.bitmap_samplers.get_sampler(false, false),
+                                ),
+                            },
+                        ],
+                    })
+            })
+            .clone()
     }
 
     pub fn width(&self) -> u32 {
@@ -553,16 +604,18 @@ impl CommandTarget {
         resolve_buffer: &ResolveBuffer,
         rects: &[SurfaceRect],
     ) {
-        let bind_group = descriptors
-            .device
-            .create_bind_group(&wgpu::BindGroupDescriptor {
-                label: create_debug_label!("Resolve bind group").as_deref(),
-                layout: &descriptors.bind_layouts.resolve,
-                entries: &[wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(self.frame_buffer.view()),
-                }],
-            });
+        let bind_group = self.resolve_bind_group.get_or_init(|| {
+            descriptors
+                .device
+                .create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: create_debug_label!("Resolve bind group").as_deref(),
+                    layout: &descriptors.bind_layouts.resolve,
+                    entries: &[wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(self.frame_buffer.view()),
+                    }],
+                })
+        });
         let pipeline = descriptors.resolve_pipeline(self.format, self.sample_count);
         let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: create_debug_label!("Resolving part of command target").as_deref(),
@@ -578,7 +631,7 @@ impl CommandTarget {
             ..Default::default()
         });
         render_pass.set_pipeline(&pipeline);
-        render_pass.set_bind_group(0, &bind_group, &[]);
+        render_pass.set_bind_group(0, bind_group, &[]);
         for rect in rects {
             render_pass.set_scissor_rect(rect.x, rect.y, rect.width, rect.height);
             render_pass.draw(0..3, 0..1);

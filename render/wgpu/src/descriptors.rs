@@ -25,6 +25,9 @@ pub struct Descriptors {
     resolve_pipeline: Mutex<FnvHashMap<(u32, wgpu::TextureFormat), wgpu::RenderPipeline>>,
     pub shaders: Shaders,
     pipelines: Mutex<FnvHashMap<(u32, wgpu::TextureFormat), Arc<Pipelines>>>,
+    /// Timffle: `supported_sample_count` answers by (requested count, format),
+    /// so a new `Surface` per blend does not ask the adapter every time.
+    sample_counts: Mutex<FnvHashMap<(u32, wgpu::TextureFormat), u32>>,
     pub filters: Filters,
     /// Timffle: fixed `Context3D.driverInfo` instead of the adapter's
     /// description. The regression tests set it so that image goldens that
@@ -72,10 +75,24 @@ impl Descriptors {
             resolve_pipeline: Default::default(),
             shaders,
             pipelines: Default::default(),
+            sample_counts: Default::default(),
             filters,
             #[cfg(target_family = "wasm")]
             webgpu_readback: Default::default(),
         }
+    }
+
+    /// Timffle: the largest sample count up to `sample_count` that the adapter
+    /// supports for `format` (see `utils::supported_sample_count`), cached.
+    pub fn supported_sample_count(&self, sample_count: u32, format: wgpu::TextureFormat) -> u32 {
+        *self
+            .sample_counts
+            .lock()
+            .expect("Sample counts should not be already locked")
+            .entry((sample_count, format))
+            .or_insert_with(|| {
+                crate::utils::supported_sample_count(&self.adapter, sample_count, format)
+            })
     }
 
     /// Timffle: a pipeline that averages the samples of a multisampled texture

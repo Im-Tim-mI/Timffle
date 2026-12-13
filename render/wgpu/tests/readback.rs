@@ -12,7 +12,7 @@
 //! when there is none.
 
 use ruffle_render_wgpu::descriptors::Descriptors;
-use ruffle_render_wgpu::readback_layout::{gather, passes, texel_kind, Params};
+use ruffle_render_wgpu::readback_layout::{Params, gather, passes, texel_kind};
 use std::sync::Arc;
 
 const SHADER: &str = include_str!("../shaders/readback.wgsl");

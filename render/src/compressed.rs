@@ -131,13 +131,11 @@ fn lerp3(a: u8, b: u8, wa: u32, wb: u32) -> u8 {
     ((a as u32 * wa + b as u32 * wb + 1) / 3) as u8
 }
 
-/// Decodes the 8-byte colour part of a BC1/BC3 block into 16 RGBA pixels.
+/// The 4-entry palette of a BC1/BC3 colour block from its two 565 endpoints.
 /// `four_color` forces the 4-colour palette (BC3's colour block is always
 /// decoded that way); otherwise `c0 <= c1` selects the 3-colour mode with a
 /// transparent black fourth entry (DXT1's 1-bit alpha).
-fn decode_dxt_color_block(block: &[u8], four_color: bool, out: &mut [[u8; 4]; 16]) {
-    let c0 = u16::from_le_bytes([block[0], block[1]]);
-    let c1 = u16::from_le_bytes([block[2], block[3]]);
+fn dxt_color_palette(c0: u16, c1: u16, four_color: bool) -> [[u8; 4]; 4] {
     let (r0, g0, b0) = unpack_565(c0);
     let (r1, g1, b1) = unpack_565(c1);
     let mut palette = [[r0, g0, b0, 255], [r1, g1, b1, 255], [0; 4], [0; 4]];
@@ -163,6 +161,15 @@ fn decode_dxt_color_block(block: &[u8], four_color: bool, out: &mut [[u8; 4]; 16
         ];
         palette[3] = [0, 0, 0, 0];
     }
+    palette
+}
+
+/// Decodes the 8-byte colour part of a BC1/BC3 block into 16 RGBA pixels
+/// (see [`dxt_color_palette`] for `four_color`).
+fn decode_dxt_color_block(block: &[u8], four_color: bool, out: &mut [[u8; 4]; 16]) {
+    let c0 = u16::from_le_bytes([block[0], block[1]]);
+    let c1 = u16::from_le_bytes([block[2], block[3]]);
+    let palette = dxt_color_palette(c0, c1, four_color);
     let indices = u32::from_le_bytes([block[4], block[5], block[6], block[7]]);
     for (i, px) in out.iter_mut().enumerate() {
         *px = palette[((indices >> (i * 2)) & 3) as usize];
@@ -289,10 +296,9 @@ fn encode_dxt_color_block(px: &[[u8; 4]; 16], out: &mut [u8]) {
     }
     let mut indices = 0u32;
     if c0 != c1 {
-        let block = [c0.to_le_bytes(), c1.to_le_bytes()].concat();
-        let mut palette = [[0u8; 4]; 16];
-        decode_dxt_color_block(&[block, vec![0b11100100; 4]].concat(), true, &mut palette);
-        let palette = [palette[0], palette[1], palette[2], palette[3]];
+        // Timffle: the palette straight from the endpoints (no decode of a
+        // scratch block, no Vec per 4x4 block).
+        let palette = dxt_color_palette(c0, c1, true);
         for (i, p) in px.iter().enumerate() {
             let best = (0..4)
                 .min_by_key(|&k| color_dist(*p, palette[k]))
@@ -1017,5 +1023,107 @@ mod tests {
         // Pixel (4, 2): halfway between (0,0) and (1,0) horizontally:
         // 5-bit 31 * 8 (wp = wq = 8) = 248 -> (248 >> 6) + (248 >> 1) = 3 + 124.
         assert_eq!(px(&out, 8, 4, 2), [127, 127, 127, 255]);
+    }
+
+    /// The encoder before opt-2026-12 R3 (two Vecs per block, palette via the
+    /// block decoder), kept verbatim as the reference.
+    fn reference_encode_dxt_color_block(px: &[[u8; 4]; 16], out: &mut [u8]) {
+        let lum = |p: &[u8; 4]| p[0] as u32 * 299 + p[1] as u32 * 587 + p[2] as u32 * 114;
+        let hi = px.iter().max_by_key(|p| lum(p)).unwrap();
+        let lo = px.iter().min_by_key(|p| lum(p)).unwrap();
+        let mut c0 = pack_565(hi[0], hi[1], hi[2]);
+        let mut c1 = pack_565(lo[0], lo[1], lo[2]);
+        if c0 < c1 {
+            std::mem::swap(&mut c0, &mut c1);
+        }
+        let mut indices = 0u32;
+        if c0 != c1 {
+            let block = [c0.to_le_bytes(), c1.to_le_bytes()].concat();
+            let mut palette = [[0u8; 4]; 16];
+            decode_dxt_color_block(&[block, vec![0b11100100; 4]].concat(), true, &mut palette);
+            let palette = [palette[0], palette[1], palette[2], palette[3]];
+            for (i, p) in px.iter().enumerate() {
+                let best = (0..4).min_by_key(|&k| color_dist(*p, palette[k])).unwrap();
+                indices |= (best as u32) << (i * 2);
+            }
+        }
+        out[0..2].copy_from_slice(&c0.to_le_bytes());
+        out[2..4].copy_from_slice(&c1.to_le_bytes());
+        out[4..8].copy_from_slice(&indices.to_le_bytes());
+    }
+
+    /// Deterministic pseudo-random RGBA image (xorshift).
+    fn noise_image(width: u32, height: u32, seed: u64) -> Vec<u8> {
+        let mut x = seed | 1;
+        let mut out = Vec::with_capacity((width * height * 4) as usize);
+        for i in 0..(width * height) {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            // Mix flat areas, gradients and noise so every palette path runs.
+            let v = match (i / 64) % 4 {
+                0 => x.to_le_bytes(),
+                1 => [(i % 256) as u8, (i / 256 % 256) as u8, 128, 255, 0, 0, 0, 0],
+                2 => [7, 200, 90, (x % 256) as u8, 0, 0, 0, 0],
+                _ => [
+                    (x % 3 * 100) as u8,
+                    (x >> 8 & 1) as u8 * 255,
+                    0,
+                    255,
+                    0,
+                    0,
+                    0,
+                    0,
+                ],
+            };
+            out.extend_from_slice(&v[..4]);
+        }
+        out
+    }
+
+    #[test]
+    fn dxt_encode_equals_reference() {
+        for (w, h, seed) in [(4, 4, 1), (64, 48, 2), (37, 29, 3), (256, 256, 4)] {
+            let rgba = noise_image(w, h, seed);
+            let (bw, bh) = (blocks(w), blocks(h));
+            let mut reference = vec![0u8; bw * bh * 8];
+            for by in 0..bh {
+                for bx in 0..bw {
+                    let px = read_block(&rgba, w, h, bx, by);
+                    let o = (by * bw + bx) * 8;
+                    reference_encode_dxt_color_block(&px, &mut reference[o..o + 8]);
+                }
+            }
+            assert_eq!(encode_dxt1(&rgba, w, h), reference, "{w}x{h} seed {seed}");
+            let dxt5 = encode_dxt5(&rgba, w, h);
+            for (b, r) in dxt5.chunks_exact(16).zip(reference.chunks_exact(8)) {
+                assert_eq!(&b[8..16], r);
+            }
+        }
+    }
+
+    /// `cargo test --release -p ruffle_render -- --ignored --nocapture dxt_encode_bench`
+    #[test]
+    #[ignore]
+    fn dxt_encode_bench() {
+        let rgba = noise_image(1024, 1024, 9);
+        for _ in 0..2 {
+            encode_dxt1(&rgba, 1024, 1024);
+        }
+        let mut best = f64::MAX;
+        for _ in 0..5 {
+            let t = std::time::Instant::now();
+            let out = encode_dxt1(&rgba, 1024, 1024);
+            best = best.min(t.elapsed().as_secs_f64() * 1000.0);
+            assert_eq!(out.len(), 256 * 256 * 8);
+        }
+        let mut best5 = f64::MAX;
+        for _ in 0..5 {
+            let t = std::time::Instant::now();
+            let out = encode_dxt5(&rgba, 1024, 1024);
+            best5 = best5.min(t.elapsed().as_secs_f64() * 1000.0);
+            assert_eq!(out.len(), 256 * 256 * 16);
+        }
+        println!("dxt_encode_bench 1024x1024: dxt1 {best:.2} ms, dxt5 {best5:.2} ms (best of 5)");
     }
 }

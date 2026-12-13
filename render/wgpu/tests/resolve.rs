@@ -458,3 +458,31 @@ fn shader_resolve_of_everything_matches_hardware_resolve() {
         .unwrap();
     assert!(max_diff <= 1, "max channel diff {max_diff}");
 }
+
+/// opt-2026-12 R3: how long a new `Surface` per blend spent asking the adapter
+/// for the supported sample count, against the cached answer.
+/// `cargo test --release -p ruffle_render_wgpu --test resolve sample_count -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn sample_count_lookup_timing() {
+    let Some(descriptors) = descriptors() else {
+        return;
+    };
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let n = 20_000u32;
+    let t = std::time::Instant::now();
+    let mut acc = 0;
+    for _ in 0..n {
+        acc += ruffle_render_wgpu::utils::supported_sample_count(&descriptors.adapter, 4, format);
+    }
+    let adapter_ns = t.elapsed().as_nanos() as f64 / n as f64;
+    let t = std::time::Instant::now();
+    for _ in 0..n {
+        acc += descriptors.supported_sample_count(4, format);
+    }
+    let cached_ns = t.elapsed().as_nanos() as f64 / n as f64;
+    assert!(acc > 0);
+    eprintln!(
+        "supported_sample_count: adapter query {adapter_ns:.0} ns, cached {cached_ns:.0} ns per call"
+    );
+}

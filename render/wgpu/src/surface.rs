@@ -13,7 +13,6 @@ use crate::surface::bounds::{BlendRects, Touched};
 use crate::surface::commands::{Chunk, CommandRenderer, chunk_blends};
 use crate::surface::target::PoolOrArcTexture;
 use crate::utils::run_copy_pipeline;
-use crate::utils::supported_sample_count;
 use crate::{Descriptors, MaskState, Pipelines};
 use ruffle_render::commands::CommandList;
 use ruffle_render::pixel_bender_support::{ImageInputTexture, PixelBenderShaderArgument};
@@ -58,11 +57,8 @@ impl Surface {
             depth_or_array_layers: 1,
         };
 
-        let sample_count = supported_sample_count(
-            &descriptors.adapter,
-            quality.sample_count(),
-            frame_buffer_format,
-        );
+        let sample_count =
+            descriptors.supported_sample_count(quality.sample_count(), frame_buffer_format);
         let pipelines = descriptors.pipelines(sample_count, frame_buffer_format);
         Self {
             size,
@@ -414,9 +410,14 @@ impl Surface {
         _num_masks: u32,
         _mask_state: MaskState,
     ) {
-        let Some(prepared) =
-            self.prepare_deferred(deferred, target, descriptors, texture_pool, draw_encoder, true)
-        else {
+        let Some(prepared) = self.prepare_deferred(
+            deferred,
+            target,
+            descriptors,
+            texture_pool,
+            draw_encoder,
+            true,
+        ) else {
             return;
         };
         let mut render_pass = draw_encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -428,7 +429,14 @@ impl Surface {
             ..Default::default()
         });
         render_pass.set_bind_group(0, target.globals().bind_group(), &[]);
-        self.composite_prepared(&mut render_pass, descriptors, target, &prepared, true, false);
+        self.composite_prepared(
+            &mut render_pass,
+            descriptors,
+            target,
+            &prepared,
+            true,
+            false,
+        );
     }
 
     /// Timffle: the parent side of the blends that were waiting. They do not
@@ -470,29 +478,12 @@ impl Surface {
             blends: Vec::with_capacity(deferred.len()),
         };
         for (texture, blend_mode, rect) in deferred.drain(..) {
-            let bind_group = descriptors
-                .device
-                .create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: create_debug_label!("Complex blend binds {:?} (deferred)", blend_mode)
-                        .as_deref(),
-                    layout: &descriptors.bind_layouts.blend,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: wgpu::BindingResource::TextureView(parent_view),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: wgpu::BindingResource::TextureView(texture.view()),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 2,
-                            resource: wgpu::BindingResource::Sampler(
-                                descriptors.bitmap_samplers.get_sampler(false, false),
-                            ),
-                        },
-                    ],
-                });
+            let bind_group = target.blend_bind_group(
+                descriptors,
+                parent_view,
+                texture.view(),
+                create_debug_label!("Complex blend binds {:?} (deferred)", blend_mode).as_deref(),
+            );
             prepared.textures.push(texture);
             prepared.bind_groups.push(bind_group);
             prepared.blends.push((blend_mode, rect));
@@ -602,37 +593,21 @@ impl Surface {
                 .view()
         };
 
-        let blend_bind_group = descriptors
-            .device
-            .create_bind_group(&wgpu::BindGroupDescriptor {
-                label: create_debug_label!(
-                    "Complex blend binds {:?} {}",
-                    blend_mode,
-                    if needs_stencil {
-                        "(with stencil)"
-                    } else {
-                        "(Stencilless)"
-                    }
-                )
-                .as_deref(),
-                layout: &descriptors.bind_layouts.blend,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(parent_blend_view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::TextureView(texture.view()),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: wgpu::BindingResource::Sampler(
-                            descriptors.bitmap_samplers.get_sampler(false, false),
-                        ),
-                    },
-                ],
-            });
+        let blend_bind_group = target.blend_bind_group(
+            descriptors,
+            parent_blend_view,
+            texture.view(),
+            create_debug_label!(
+                "Complex blend binds {:?} {}",
+                blend_mode,
+                if needs_stencil {
+                    "(with stencil)"
+                } else {
+                    "(Stencilless)"
+                }
+            )
+            .as_deref(),
+        );
 
         let mut render_pass = draw_encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: create_debug_label!(
