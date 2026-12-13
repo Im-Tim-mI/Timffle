@@ -39,6 +39,10 @@ use swf::{AudioCompression, SoundFormat, VideoCodec, VideoDeblocking};
 use thiserror::Error;
 use url::Url;
 
+// Timffle: incremental FLV tag index behind `buffer_stats`.
+mod buffer_index;
+use buffer_index::FlvTagIndex;
+
 #[derive(Debug, Error)]
 enum NetstreamError {
     #[error("Decoding failed because {0}")]
@@ -281,6 +285,11 @@ pub struct NetStreamSource {
     current_bps: Cell<f64>,
     max_bps: Cell<f64>,
     playback_bps: Cell<f64>,
+
+    /// Timffle: the FLV tags seen so far, for [`NetStream::buffer_stats`]; a
+    /// new source (`reset_buffer`) starts a new index.
+    #[collect(require_static)]
+    tag_index: RefCell<FlvTagIndex>,
 }
 
 #[derive(Clone, Debug, Collect)]
@@ -385,6 +394,7 @@ impl Default for NetStreamSource {
             current_bps: Cell::new(0.0),
             max_bps: Cell::new(0.0),
             playback_bps: Cell::new(0.0),
+            tag_index: RefCell::new(FlvTagIndex::default()),
         }
     }
 }
@@ -1644,64 +1654,21 @@ impl<'gc> NetStream<'gc> {
         source.rate_elapsed.set(0.0);
     }
 
-    /// Timffle: scan the FLV tags in the buffer (see [`BufferStats`]).
+    /// Timffle: what the FLV tags in the buffer add up to (see [`BufferStats`]).
+    /// Tags are parsed once, as they arrive (`FlvTagIndex`); each call only
+    /// splits the index at the playhead.
     pub fn buffer_stats(self) -> BufferStats {
         let source = self.source();
-        let mut stats = BufferStats::default();
         if !matches!(
             &*source.stream_type.borrow(),
             Some(NetStreamType::Flv { .. })
         ) {
-            return stats;
+            return BufferStats::default();
         }
         let slice = source.buffer.borrow().to_full_slice();
-        let buffer = slice.data();
-        // The FLV header's DataOffset field says where the first tag starts.
-        let data_offset = buffer
-            .get(5..9)
-            .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize)
-            .filter(|&o| o >= 9)
-            .unwrap_or(9);
-        let play_offset = source.offset.get();
-        let mut reader = FlvReader::from_parts(&buffer, data_offset);
-        loop {
-            let position = reader.stream_position().unwrap_or(0) as usize;
-            let Ok(tag) = FlvTag::parse(&mut reader) else {
-                break;
-            };
-            let ahead = position >= play_offset;
-            let end = reader.stream_position().unwrap_or(0) as usize;
-            // 4 bytes previous tag size + 11 bytes tag header.
-            let payload = end.saturating_sub(position).saturating_sub(15);
-            if stats.start_ts.is_none() {
-                stats.start_ts = Some(tag.timestamp);
-            }
-            stats.end_ts = Some(stats.end_ts.map_or(tag.timestamp, |t| t.max(tag.timestamp)));
-            let (total, ahead_bytes, ahead_end) = match tag.data {
-                FlvTagData::Audio(_) => (
-                    &mut stats.audio_bytes,
-                    &mut stats.audio_ahead_bytes,
-                    &mut stats.audio_end,
-                ),
-                FlvTagData::Video(_) => (
-                    &mut stats.video_bytes,
-                    &mut stats.video_ahead_bytes,
-                    &mut stats.video_end,
-                ),
-                FlvTagData::Script(_) => (
-                    &mut stats.data_bytes,
-                    &mut stats.data_ahead_bytes,
-                    &mut stats.data_end,
-                ),
-                FlvTagData::Invalid(_) => continue,
-            };
-            *total += payload;
-            if ahead {
-                *ahead_bytes += payload;
-                *ahead_end = Some(ahead_end.map_or(tag.timestamp, |t| t.max(tag.timestamp)));
-            }
-        }
-        stats
+        let mut index = source.tag_index.borrow_mut();
+        index.advance(&slice.data());
+        index.stats(source.offset.get())
     }
 
     pub fn sound_transform(self) -> SoundTransform {

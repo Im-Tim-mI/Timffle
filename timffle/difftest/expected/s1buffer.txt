@@ -1,0 +1,30 @@
+# test=s1buffer
+video bufferTime=0.5 inBufferSeek=false backBufferTime=1
+video before play time=0 bufferLength=0 backBufferLength=0 bytes=0/0 audio=0s/0 video=0s/0 data=0s/0
+video status NetStream.Pause.Notify
+video after play+pause time=0 bufferLength=0 backBufferLength=0 bytes=0/4294967295 audio=0s/0 video=0s/0 data=0s/0
+video status NetStream.Play.Start
+video onMetaData duration=6.6
+video loaded, paused at start, 30 frames later time=0 bufferLength=1.133 backBufferLength=0 bytes=79242/79242 audio=0s/0 video=1.133s/9552 data=0s/0
+video status NetStream.SeekStart.Notify
+video status NetStream.Seek.Notify
+video 30 frames after seek (paused) time=2 bufferLength=1.133 backBufferLength=0 bytes=79242/79242 audio=0s/0 video=1.133s/7427 data=0s/0
+video status NetStream.Unpause.Notify
+video status NetStream.Play.Stop
+video at Play.Stop time=6.53 bufferLength=0 backBufferLength=0 bytes=79242/79242 audio=0s/0 video=0s/0 data=0s/0
+video 5 frames after stop time=6.53 bufferLength=0 backBufferLength=0 bytes=79242/79242 audio=0s/0 video=0s/0 data=0s/0
+video after close time=0 bufferLength=0 backBufferLength=0 bytes=0/0 audio=0s/0 video=0s/0 data=0s/0
+audio bufferTime=0.5 inBufferSeek=false backBufferTime=1
+audio before play time=0 bufferLength=0 backBufferLength=0 bytes=0/0 audio=0s/0 video=0s/0 data=0s/0
+audio status NetStream.Pause.Notify
+audio after play+pause time=0 bufferLength=0 backBufferLength=0 bytes=0/4294967295 audio=0s/0 video=0s/0 data=0s/0
+audio status NetStream.Play.Start
+audio onMetaData duration=1.07
+audio loaded, paused at start, 30 frames later time=0 bufferLength=0.94 backBufferLength=0 bytes=14567/14567 audio=0.94s/4410 video=0.025s/0 data=0s/0
+audio status NetStream.SeekStart.Notify
+audio status NetStream.Seek.InvalidTime
+audio status NetStream.Play.Stop
+audio at Play.Stop time=0 bufferLength=0 backBufferLength=0 bytes=14567/14567 audio=0s/0 video=0s/0 data=0s/0
+audio 5 frames after stop time=0 bufferLength=0 backBufferLength=0 bytes=14567/14567 audio=0s/0 video=0s/0 data=0s/0
+audio after close time=0 bufferLength=0 backBufferLength=0 bytes=0/0 audio=0s/0 video=0s/0 data=0s/0
+# done
