@@ -630,13 +630,8 @@ impl CommandTarget {
         })
     }
 
-    pub fn update_blend_buffer(
-        &self,
-        descriptors: &Descriptors,
-        pool: &mut TexturePool,
-        encoder: &mut wgpu::CommandEncoder,
-    ) -> &BlendBuffer {
-        let blend_buffer = self.blend_buffer.get_or_init(|| {
+    fn blend_buffer(&self, descriptors: &Descriptors, pool: &mut TexturePool) -> &BlendBuffer {
+        self.blend_buffer.get_or_init(|| {
             BlendBuffer::new(
                 descriptors,
                 self.size,
@@ -646,27 +641,67 @@ impl CommandTarget {
                     | wgpu::TextureUsages::COPY_SRC,
                 pool,
             )
-        });
+        })
+    }
+
+    pub fn update_blend_buffer(
+        &self,
+        descriptors: &Descriptors,
+        pool: &mut TexturePool,
+        encoder: &mut wgpu::CommandEncoder,
+    ) -> &BlendBuffer {
+        let blend_buffer = self.blend_buffer(descriptors, pool);
         self.ensure_resolved(descriptors, encoder, None);
         encoder.copy_texture_to_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: self
-                    .resolve_buffer
-                    .as_ref()
-                    .map(|b| b.texture())
-                    .unwrap_or_else(|| self.frame_buffer.texture()),
-                mip_level: 0,
-                origin: Default::default(),
-                aspect: Default::default(),
-            },
-            wgpu::TexelCopyTextureInfo {
-                texture: blend_buffer.texture(),
-                mip_level: 0,
-                origin: Default::default(),
-                aspect: Default::default(),
-            },
+            self.color_texture().as_image_copy(),
+            blend_buffer.texture().as_image_copy(),
             self.frame_buffer.size(),
         );
+        blend_buffer
+    }
+
+    /// Timffle: like [`Self::update_blend_buffer`], but only `rects` of the
+    /// blend buffer are brought up to date: the resolve buffer is resolved
+    /// where they are out of date (see [`Self::ensure_resolved_rects`]) and
+    /// only they are copied, instead of a resolve and a copy of the whole
+    /// target. The rest of the blend buffer is stale, so the caller must read
+    /// nothing outside `rects`.
+    pub fn update_blend_buffer_rects(
+        &self,
+        descriptors: &Descriptors,
+        pool: &mut TexturePool,
+        encoder: &mut wgpu::CommandEncoder,
+        rects: &[SurfaceRect],
+    ) -> &BlendBuffer {
+        let blend_buffer = self.blend_buffer(descriptors, pool);
+        self.ensure_resolved_rects(descriptors, encoder, rects);
+        let source = self.color_texture();
+        for rect in rects {
+            let origin = wgpu::Origin3d {
+                x: rect.x,
+                y: rect.y,
+                z: 0,
+            };
+            encoder.copy_texture_to_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: source,
+                    mip_level: 0,
+                    origin,
+                    aspect: Default::default(),
+                },
+                wgpu::TexelCopyTextureInfo {
+                    texture: blend_buffer.texture(),
+                    mip_level: 0,
+                    origin,
+                    aspect: Default::default(),
+                },
+                wgpu::Extent3d {
+                    width: rect.width,
+                    height: rect.height,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
         blend_buffer
     }
 

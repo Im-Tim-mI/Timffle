@@ -1034,6 +1034,11 @@ impl CommandHandler for WgpuCommandHandler<'_, '_> {
     }
 
     fn render_alpha_mask(&mut self, maskee_commands: CommandList, mask_commands: CommandList) {
+        // Timffle: the composite changes only pixels where both the maskee
+        // and the mask drew, so what either can touch bounds it (as the
+        // extent of a nested alpha mask is computed in bounds.rs).
+        let extent = command_list_extent(&maskee_commands, false)
+            .add(command_list_extent(&mask_commands, false));
         let surface = Surface::new(
             self.descriptors,
             self.quality,
@@ -1106,7 +1111,7 @@ impl CommandHandler for WgpuCommandHandler<'_, '_> {
         self.add_to_current(
             world_matrix(matrix, None, (1.0, 1.0)),
             Default::default(),
-            Extent::Unbounded,
+            extent,
             |instance_index| DrawCommand::RenderAlphaMask {
                 maskee,
                 mask,

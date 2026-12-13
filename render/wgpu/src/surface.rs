@@ -187,12 +187,16 @@ impl Surface {
                                 deferred.iter().any(|(_, _, r)| r.tight.intersects(&rect))
                             }
                         };
-                    // Without a stencil attachment, the waiting blends can be
-                    // composited at the start of this very pass (the blend
-                    // pipelines have no stencil state).
-                    let merged = if overlaps && !needs_stencil {
+                    // The waiting blends are composited at the start of this
+                    // very pass. They were recorded with no mask active, and
+                    // nothing with a mask op has been drawn since (that would
+                    // have taken them), so with a stencil attachment they use
+                    // the no-mask (stencil-neutral) blend pipelines.
+                    let merged = if overlaps {
+                        debug_assert!(deferred.is_empty() || mask_state == MaskState::NoMask);
                         // The last pass resolves into the resolve buffer, so
-                        // the blends cannot read it then; they get copies.
+                        // the blends cannot read it then; they get copies of
+                        // their rectangles.
                         self.prepare_deferred(
                             &mut deferred,
                             &target,
@@ -202,18 +206,6 @@ impl Surface {
                             !is_last,
                         )
                     } else {
-                        if overlaps {
-                            self.flush_deferred(
-                                &mut deferred,
-                                &target,
-                                descriptors,
-                                texture_pool,
-                                draw_encoder,
-                                nearest_layer,
-                                num_masks,
-                                mask_state,
-                            );
-                        }
                         None
                     };
                     transforms.copy_to(staging_belt, draw_encoder, &dynamic_transforms.buffer);
@@ -258,6 +250,7 @@ impl Surface {
                             &target,
                             prepared,
                             !is_last,
+                            needs_stencil,
                         );
                     }
                     render_pass.set_bind_group(1, &dynamic_transforms.bind_group, &[]);
@@ -435,7 +428,7 @@ impl Surface {
             ..Default::default()
         });
         render_pass.set_bind_group(0, target.globals().bind_group(), &[]);
-        self.composite_prepared(&mut render_pass, descriptors, target, &prepared, true);
+        self.composite_prepared(&mut render_pass, descriptors, target, &prepared, true, false);
     }
 
     /// Timffle: the parent side of the blends that were waiting. They do not
@@ -447,8 +440,8 @@ impl Surface {
     ///
     /// With `read_target`, the blends read the parent pixels straight from
     /// the target's resolve buffer; the composite pass must then not resolve
-    /// into it. Otherwise (or without a resolve buffer) they read one copy
-    /// of the whole target.
+    /// into it. Otherwise (or without a resolve buffer) they read a copy of
+    /// their rectangles of the target.
     fn prepare_deferred<'encoder, 'global: 'encoder>(
         &self,
         deferred: &mut Vec<(PoolOrArcTexture, ComplexBlend, BlendRects)>,
@@ -461,13 +454,13 @@ impl Surface {
         if deferred.is_empty() {
             return None;
         }
+        let reads: Vec<_> = deferred.iter().map(|(_, _, rect)| rect.tight).collect();
         let parent_view = if read_target && target.readable_while_drawn() {
-            let reads: Vec<_> = deferred.iter().map(|(_, _, rect)| rect.tight).collect();
             target.ensure_resolved_rects(descriptors, draw_encoder, &reads);
             target.color_view()
         } else {
             target
-                .update_blend_buffer(descriptors, texture_pool, draw_encoder)
+                .update_blend_buffer_rects(descriptors, texture_pool, draw_encoder, &reads)
                 .view()
         };
 
@@ -508,10 +501,12 @@ impl Surface {
     }
 
     /// Timffle: draws the prepared blends into `render_pass`, which must
-    /// render into `target` without a stencil attachment and have bind group
-    /// 0 set to the target's globals. Leaves the viewport and scissor at the
-    /// whole target. `mark` records what was drawn for the dirty tracking;
-    /// pass `false` when the pass resolves the whole frame buffer anyway.
+    /// render into `target` and have bind group 0 set to the target's
+    /// globals; `with_stencil` says whether it has a stencil attachment (the
+    /// blends then leave the stencil alone). Leaves the viewport and scissor
+    /// at the whole target. `mark` records what was drawn for the dirty
+    /// tracking; pass `false` when the pass resolves the whole frame buffer
+    /// anyway.
     fn composite_prepared(
         &self,
         render_pass: &mut wgpu::RenderPass<'_>,
@@ -519,6 +514,7 @@ impl Surface {
         target: &CommandTarget,
         prepared: &PreparedBlends,
         mark: bool,
+        with_stencil: bool,
     ) {
         render_pass.set_vertex_buffer(0, descriptors.quad.vertices_pos.slice(..));
         render_pass.set_index_buffer(
@@ -545,8 +541,12 @@ impl Surface {
                 rect.tight.width,
                 rect.tight.height,
             );
-            render_pass
-                .set_pipeline(self.pipelines.complex_blends[*blend_mode].stencilless_pipeline());
+            let pipeline = &self.pipelines.complex_blends[*blend_mode];
+            render_pass.set_pipeline(if with_stencil {
+                pipeline.pipeline_for(MaskState::NoMask)
+            } else {
+                pipeline.stencilless_pipeline()
+            });
             render_pass.set_bind_group(2, bind_group, &[]);
             render_pass.draw_indexed(0..6, 0, 0..1);
         }
