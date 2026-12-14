@@ -324,7 +324,7 @@
         "message": "Windows: otvorite preuzetu datoteku. Ako Windows upozori da datoteka nije prepoznata, provjerite je li to datoteka koju ste željeli prije nego je dopustite."
     },
     "timffle_helper_step_macos": {
-        "message": "macOS: otvorite preuzetu zip datoteku, a zatim dvaput kliknite program u njoj. Ako ga macOS blokira, dopustite ga u Postavke sustava → Privatnost i sigurnost, pa ponovno dvaput kliknite."
+        "message": "macOS: otvorite preuzetu .pkg datoteku i slijedite upute instalacijskog programa; administratorska lozinka nije potrebna."
     },
     "timffle_helper_step_linux": {
         "message": "Linux: otvorite terminal u mapi s preuzetom datotekom i pokrenite <1>$COMMAND$</1>",

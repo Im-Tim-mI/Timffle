@@ -55,7 +55,7 @@
     "timffle_helper_page_intro": "Online-Spiele brauchen TCP-Verbindungen, die Chrome-Erweiterungen nicht öffnen können; deshalb nutzt Timffle ein kleines Hilfsprogramm. Installieren Sie es einmal; danach startet Chrome es selbst, sobald ein Spiel eine Verbindung aufbaut, und beendet es wieder.",
     "timffle_helper_page_downloads": "Laden Sie das Installationsprogramm für Ihr System herunter:",
     "timffle_helper_step_windows": "Windows: Öffnen Sie die heruntergeladene Datei. Warnt Windows, dass die Datei nicht erkannt wird, prüfen Sie, ob es die gemeinte Datei ist, bevor Sie sie ausführen lassen.",
-    "timffle_helper_step_macos": "macOS: Öffnen Sie die heruntergeladene ZIP-Datei und doppelklicken Sie auf das Programm darin. Blockiert macOS es, erlauben Sie es unter Systemeinstellungen → Datenschutz & Sicherheit und doppelklicken Sie erneut.",
+    "timffle_helper_step_macos": "macOS: Öffnen Sie die heruntergeladene .pkg-Datei und folgen Sie dem Installationsprogramm; ein Administratorkennwort ist nicht nötig.",
     "timffle_helper_step_linux": "Linux: Öffnen Sie ein Terminal im Ordner mit dem Download und führen Sie <1>$COMMAND$</1> aus",
     "timffle_helper_step_after": "Prüfen Sie danach erneut. Steht dort weiterhin, dass das Hilfsprogramm nicht installiert ist, beenden Sie Chrome vollständig (auch die Hintergrundprozesse), starten Sie es neu und prüfen Sie noch einmal.",
     "timffle_helper_page_safe": "Das Installationsprogramm arbeitet nur für Ihr Benutzerkonto: Es braucht keine Administratorrechte, installiert keinen Hintergrunddienst und ändert keine Sicherheitseinstellung.",

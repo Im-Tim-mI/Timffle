@@ -330,7 +330,7 @@
         "message": "Windows: 다운로드한 파일을 여세요. 파일을 인식할 수 없다고 Windows가 경고하면, 원하는 파일이 맞는지 확인한 뒤에 실행을 허용하세요."
     },
     "timffle_helper_step_macos": {
-        "message": "macOS: 다운로드한 zip 파일을 열고 안에 있는 프로그램을 두 번 클릭하세요. macOS가 차단하면 시스템 설정 → 개인정보 보호 및 보안에서 허용한 다음 다시 두 번 클릭하세요."
+        "message": "macOS: 다운로드한 .pkg 파일을 열고 설치 프로그램의 안내를 따르세요. 관리자 암호는 필요하지 않습니다."
     },
     "timffle_helper_step_linux": {
         "message": "Linux: 다운로드한 파일이 있는 폴더에서 터미널을 열고 <1>$COMMAND$</1>를 실행하세요",

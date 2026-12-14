@@ -55,7 +55,7 @@
     "timffle_helper_page_intro": "Les jeux en ligne ont besoin de connexions TCP, que les extensions Chrome ne peuvent pas ouvrir ; Timffle utilise donc un petit programme assistant. Installez-le une seule fois ; ensuite Chrome le lance tout seul chaque fois qu'un jeu se connecte, puis le referme.",
     "timffle_helper_page_downloads": "Téléchargez le programme d'installation de votre système :",
     "timffle_helper_step_windows": "Windows : ouvrez le fichier téléchargé. Si Windows signale que le fichier n'est pas reconnu, vérifiez que c'est bien le fichier voulu avant de le laisser s'exécuter.",
-    "timffle_helper_step_macos": "macOS : ouvrez le fichier zip téléchargé, puis double-cliquez sur le programme qu'il contient. Si macOS le bloque, autorisez-le dans Réglages Système → Confidentialité et sécurité, puis double-cliquez à nouveau.",
+    "timffle_helper_step_macos": "macOS : ouvrez le fichier .pkg téléchargé et suivez le programme d'installation ; aucun mot de passe administrateur n'est nécessaire.",
     "timffle_helper_step_linux": "Linux : ouvrez un terminal dans le dossier du téléchargement et lancez <1>$COMMAND$</1>",
     "timffle_helper_step_after": "Vérifiez ensuite à nouveau. Si le message indique toujours que l'assistant n'est pas installé, quittez complètement Chrome (y compris ses processus en arrière-plan), relancez-le et vérifiez une dernière fois.",
     "timffle_helper_page_safe": "Le programme d'installation ne fonctionne que pour votre compte utilisateur : il ne demande aucun droit d'administrateur, n'installe aucun service en arrière-plan et ne modifie aucun réglage de sécurité.",

@@ -20,7 +20,7 @@ export const HELPER_REPOSITORY = "https://github.com/Im-Tim-mI/Timffle-Helper";
  * that this extension installs the helper it was made for even after a newer,
  * different helper is published for newer extensions.
  */
-export const HELPER_RELEASE = "v1.5.0";
+export const HELPER_RELEASE = "v1.5.1";
 
 export type HelperFamily = "windows" | "macos" | "linux";
 
@@ -57,13 +57,13 @@ export const HELPER_INSTALLERS: readonly HelperInstaller[] = [
         id: "macos-arm64",
         family: "macos",
         label: "macOS Apple silicon",
-        file: "timffle-helper-macos-arm64.zip",
+        file: "timffle-helper-macos-arm64.pkg",
     },
     {
         id: "macos-x64",
         family: "macos",
         label: "macOS Intel",
-        file: "timffle-helper-macos-x64.zip",
+        file: "timffle-helper-macos-x64.pkg",
     },
     {
         id: "linux-x64",

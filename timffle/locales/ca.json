@@ -55,7 +55,7 @@
     "timffle_helper_page_intro": "Els jocs en línia necessiten connexions TCP, que les extensions de Chrome no poden obrir, així que Timffle fa servir un petit programa assistent. Instal·la'l una sola vegada; després Chrome l'inicia sol cada cop que un joc es connecta i el tanca de nou.",
     "timffle_helper_page_downloads": "Baixa l'instal·lador del teu sistema:",
     "timffle_helper_step_windows": "Windows: obre el fitxer baixat. Si Windows avisa que no reconeix el fitxer, comprova que és el que volies abans de deixar-lo executar.",
-    "timffle_helper_step_macos": "macOS: obre el fitxer zip baixat i fes doble clic al programa que hi ha dins. Si macOS el bloqueja, permet-lo a Configuració del Sistema → Privadesa i seguretat i torna-hi a fer doble clic.",
+    "timffle_helper_step_macos": "macOS: obre el fitxer .pkg baixat i segueix l'instal·lador; no cal cap contrasenya d'administrador.",
     "timffle_helper_step_linux": "Linux: obre un terminal a la carpeta de la baixada i executa <1>$COMMAND$</1>",
     "timffle_helper_step_after": "Després torna a comprovar. Si encara diu que l'assistent no està instal·lat, tanca Chrome del tot (també els processos en segon pla), torna'l a obrir i comprova-ho un cop més.",
     "timffle_helper_page_safe": "L'instal·lador funciona només per al teu compte d'usuari: no necessita drets d'administrador, no instal·la cap servei en segon pla i no canvia cap opció de seguretat.",

@@ -98,7 +98,7 @@ Chrome 擴充功能不能自己執行程式，所以**沒有辦法由擴充功�
 
 **怎麼下載**：`tabs.create({ url, active: false })` 開一個背景分頁到檔案的位址；GitHub 把 release 的檔案當成附件（`Content-Disposition: attachment`）回應，Chrome 就存檔、顯示它自己的下載提示，並**自己關掉那個分頁**（在 Chrome 155 實測）。所以不需要 `downloads` 權限，也不用在擴充功能裡把檔案抓進記憶體；彈出視窗中途被關掉也不影響（下載是瀏覽器的事）。代價：**沒有事先檢查**——檔案不存在（還沒發佈、倉庫是私人的）時，那個分頁會停在 GitHub 的「找不到頁面」，沒有檔案被存下來，提示仍然寫「已開始下載」；這個情形有測試記錄（`popup-release-not-found-saves-nothing-and-shows-githubs-page`）。
 
-**下載位置**：GitHub 倉庫 `Im-Tim-mI/Timffle-Helper`，**只放安裝檔**（release 檔案，不放原始碼）。插件釘在**一個**release 標籤（`helper-download.ts` 的 `HELPER_RELEASE`，等於小幫手的版本 `v1.4.0`；單元測試比對 `timffle/helper/main.go` 的 `version`），不是「最新版」：之後出了通訊協定不同的小幫手，舊插件仍然下載它對應的那一份，不會裝到它用不了的小幫手。檔名、格式、怎麼做出來、怎麼發佈新版：見 [`HELPER-DOWNLOADS.md`](HELPER-DOWNLOADS.md)。
+**下載位置**：GitHub 倉庫 `Im-Tim-mI/Timffle-Helper`，**只放安裝檔**（release 檔案，不放原始碼）。插件釘在**一個**release 標籤（`helper-download.ts` 的 `HELPER_RELEASE`，等於小幫手的版本 `v1.5.1`；單元測試比對 `timffle/helper/main.go` 的 `version`），不是「最新版」：之後出了通訊協定不同的小幫手，舊插件仍然下載它對應的那一份，不會裝到它用不了的小幫手。檔名、格式、怎麼做出來、怎麼發佈新版：見 [`HELPER-DOWNLOADS.md`](HELPER-DOWNLOADS.md)。
 
 沒有新權限（不需要 `downloads`、`notifications`）；插件**不抓取、不檢查、不解壓縮、不執行**下載的檔案，只是請瀏覽器下載它，之後執行與否是使用者的事。安裝頁與提示的文字與其他頁面一樣放在 `timffle/locales/`，36 種語言都有。
 

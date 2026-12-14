@@ -330,7 +330,7 @@
         "message": "Windows: apri il file scaricato. Se Windows avvisa che il file non è riconosciuto, controlla che sia il file giusto prima di consentirne l'esecuzione."
     },
     "timffle_helper_step_macos": {
-        "message": "macOS: apri il file zip scaricato, poi fai doppio clic sul programma al suo interno. Se macOS lo blocca, consentilo in Impostazioni di Sistema → Privacy e sicurezza, poi fai di nuovo doppio clic."
+        "message": "macOS: apri il file .pkg scaricato e segui il programma di installazione; non serve la password di amministratore."
     },
     "timffle_helper_step_linux": {
         "message": "Linux: apri un terminale nella cartella del download ed esegui <1>$COMMAND$</1>",

@@ -321,7 +321,7 @@
         "message": "Windows: nyisd meg a letöltött fájlt. Ha a Windows figyelmeztet, hogy a fájl nem ismert, ellenőrizd, hogy valóban a kívánt fájl-e, mielőtt engedélyezed a futtatását."
     },
     "timffle_helper_step_macos": {
-        "message": "macOS: nyisd meg a letöltött zip fájlt, majd kattints duplán a benne lévő programra. Ha a macOS letiltja, engedélyezd a Rendszerbeállítások → Adatvédelem és biztonság részben, majd kattints rá újra duplán."
+        "message": "macOS: nyisd meg a letöltött .pkg fájlt, és kövesd a telepítőt; rendszergazdai jelszó nem szükséges."
     },
     "timffle_helper_step_linux": {
         "message": "Linux: nyiss egy terminált a letöltést tartalmazó mappában, és futtasd: <1>$COMMAND$</1>",

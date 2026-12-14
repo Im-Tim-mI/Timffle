@@ -55,7 +55,7 @@
     "timffle_helper_page_intro": "Çevrimiçi oyunlar, Chrome uzantılarının açamadığı TCP bağlantılarına ihtiyaç duyar; bu yüzden Timffle küçük bir yardımcı program kullanır. Bir kez yükleyin; sonrasında Chrome onu bir oyun her bağlandığında kendiliğinden başlatır ve yeniden kapatır.",
     "timffle_helper_page_downloads": "Sisteminize uygun yükleyiciyi indirin:",
     "timffle_helper_step_windows": "Windows: indirilen dosyayı açın. Windows dosyanın tanınmadığı konusunda uyarırsa, çalışmasına izin vermeden önce istediğiniz dosya olduğundan emin olun.",
-    "timffle_helper_step_macos": "macOS: indirilen zip dosyasını açın, sonra içindeki programa çift tıklayın. macOS engellerse, Sistem Ayarları → Gizlilik ve Güvenlik bölümünden izin verin ve yeniden çift tıklayın.",
+    "timffle_helper_step_macos": "macOS: indirilen .pkg dosyasını açın ve yükleyiciyi izleyin; yönetici parolası gerekmez.",
     "timffle_helper_step_linux": "Linux: indirilen dosyanın bulunduğu klasörde bir terminal açın ve <1>$COMMAND$</1> komutunu çalıştırın",
     "timffle_helper_step_after": "Ardından yeniden denetleyin. Hâlâ yardımcının yüklü olmadığı yazıyorsa Chrome'u arka plan işlemleri dahil tamamen kapatın, yeniden başlatın ve bir kez daha denetleyin.",
     "timffle_helper_page_safe": "Yükleyici yalnızca kendi kullanıcı hesabınız için çalışır: yönetici hakkı gerektirmez, arka plan hizmeti kurmaz ve hiçbir güvenlik ayarını değiştirmez.",

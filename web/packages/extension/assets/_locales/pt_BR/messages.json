@@ -330,7 +330,7 @@
         "message": "Windows: abra o arquivo baixado. Se o Windows avisar que o arquivo não é reconhecido, confirme que é o arquivo que você queria antes de permitir a execução."
     },
     "timffle_helper_step_macos": {
-        "message": "macOS: abra o arquivo zip baixado e dê um clique duplo no programa que está dentro. Se o macOS bloquear, permita em Ajustes do Sistema → Privacidade e Segurança e dê outro clique duplo."
+        "message": "macOS: abra o arquivo .pkg baixado e siga o instalador; não é preciso senha de administrador."
     },
     "timffle_helper_step_linux": {
         "message": "Linux: abra um terminal na pasta do download e execute <1>$COMMAND$</1>",

@@ -125,14 +125,14 @@ try{
  {
   const needsInstall=['missing','incompatible'].includes(mode);
   const wantStatus=T(mode==='incompatible'?'timffle_helper_incompatible':'timffle_helper_missing');
-  const RELEASE='https://github.com/Im-Tim-mI/Timffle-Helper/releases/download/v1.4.1/';
+  const RELEASE='https://github.com/Im-Tim-mI/Timffle-Helper/releases/download/v1.5.1/';
   // What each system gets: the label under the button, and the file (the table of src/helper-download.ts, written out again on purpose).
   const SYSTEMS=[
    {id:'windows-x64',label:'Windows 64-bit',file:'timffle-helper-windows-x64.exe',meta:{platform:'Windows',architecture:'x86',bitness:'64'}},
    {id:'windows-arm64',label:'Windows ARM64',file:'timffle-helper-windows-arm64.exe',meta:{platform:'Windows',architecture:'arm',bitness:'64'}},
    {id:'windows-x86',label:'Windows 32-bit',file:'timffle-helper-windows-x86.exe',meta:{platform:'Windows',architecture:'x86',bitness:'32'}},
-   {id:'macos-arm64',label:'macOS Apple silicon',file:'timffle-helper-macos-arm64.zip',meta:{platform:'macOS',architecture:'arm',bitness:'64'}},
-   {id:'macos-x64',label:'macOS Intel',file:'timffle-helper-macos-x64.zip',meta:{platform:'macOS',architecture:'x86',bitness:'64'}},
+   {id:'macos-arm64',label:'macOS Apple silicon',file:'timffle-helper-macos-arm64.pkg',meta:{platform:'macOS',architecture:'arm',bitness:'64'}},
+   {id:'macos-x64',label:'macOS Intel',file:'timffle-helper-macos-x64.pkg',meta:{platform:'macOS',architecture:'x86',bitness:'64'}},
    {id:'linux-x64',label:'Linux x64',file:'timffle-helper-linux-x64.tar.gz',meta:{platform:'Linux',architecture:'x86',bitness:'64'}},
    {id:'linux-arm64',label:'Linux ARM64',file:'timffle-helper-linux-arm64.tar.gz',meta:{platform:'Linux',architecture:'arm',bitness:'64'}},
   ];
@@ -174,7 +174,7 @@ try{
    await chrome.eval(popup.sessionId,'document.querySelector("#helper-notice-button").click()');
    await delay(900);
    add('popup-script-click-ignored',github.requests.length===0&&saved().length===0,{requests:github.requests.length,saved:saved()});
-   add('popup-button-downloads-the-installer',await clickAndWaitForFile(popup.sessionId,'#helper-notice-button',own.file)&&JSON.stringify(requested())===JSON.stringify(['/Im-Tim-mI/Timffle-Helper/releases/download/v1.4.1/'+own.file]),{requested:requested(),saved:saved()});
+   add('popup-button-downloads-the-installer',await clickAndWaitForFile(popup.sessionId,'#helper-notice-button',own.file)&&JSON.stringify(requested())===JSON.stringify(['/Im-Tim-mI/Timffle-Helper/releases/download/v1.5.1/'+own.file]),{requested:requested(),saved:saved()});
    const body=await fs.readFile(path.join(downloads,own.file),'utf8').catch(()=>null);
    add('popup-download-is-the-file-of-the-release',body==='fake installer '+own.file,{body});
    const after=await chrome.eval(popup.sessionId,'document.querySelector("#helper-notice-text").textContent');
@@ -208,7 +208,7 @@ try{
      await realClick(tab.sessionId,'#helper-notice-button');
      const done=await waitSaved(system.file,had+1);
      add('popup-downloads-for-'+system.id,n.forText===T('timffle_helper_download_for',[system.label])&&n.buttonShown&&done,{forText:n.forText,saved:saved().map(f=>path.basename(f)),requested:requested().slice(-1)});
-     add('popup-asks-github-for-'+system.id,requested().at(-1)==='/Im-Tim-mI/Timffle-Helper/releases/download/v1.4.1/'+system.file);
+     add('popup-asks-github-for-'+system.id,requested().at(-1)==='/Im-Tim-mI/Timffle-Helper/releases/download/v1.5.1/'+system.file);
      await chrome.send('Target.closeTarget',{targetId:tab.targetId}).catch(()=>{});await forget(system.file);
     }
     for(const [name,meta] of [['chromeos',{platform:'Chrome OS',architecture:'x86',bitness:'64'}],['android',{platform:'Android',architecture:'arm',bitness:'64'}],['unknown-processor',{platform:'macOS',architecture:'',bitness:''}]]){
@@ -260,7 +260,7 @@ try{
    const requestsBefore=github.requests.length;
    await chrome.eval(opts.sessionId,'document.querySelector("#socket-helper-install").click()');await delay(900);
    add('options-script-click-ignored',github.requests.length===requestsBefore&&(await installPages()).length===0);
-   add('options-button-downloads-the-installer',await clickAndWaitForFile(opts.sessionId,'#socket-helper-install',own.file)&&requested().at(-1)==='/Im-Tim-mI/Timffle-Helper/releases/download/v1.4.1/'+own.file,{requested:requested().slice(-2),saved:saved().map(f=>path.basename(f))});
+   add('options-button-downloads-the-installer',await clickAndWaitForFile(opts.sessionId,'#socket-helper-install',own.file)&&requested().at(-1)==='/Im-Tim-mI/Timffle-Helper/releases/download/v1.5.1/'+own.file,{requested:requested().slice(-2),saved:saved().map(f=>path.basename(f))});
    const optionsAfter=await chrome.eval(opts.sessionId,'(()=>{const s=document.querySelector("#socket-helper-status");return {text:s.textContent,state:s.dataset.state}})()');
    add('options-says-the-download-started',optionsAfter.text===T('timffle_helper_download_started')&&optionsAfter.state==='info',{optionsAfter});
    await forget(own.file);
@@ -342,7 +342,7 @@ try{
     await delay(900);
     add('notice-window-script-click-ignored',github.requests.length===requestsBefore&&saved().length===savedBefore,{requests:github.requests.length-requestsBefore,saved:saved().length-savedBefore});
     const asked=requested().length;
-    add('notice-window-button-downloads-the-installer',await clickAndWaitForFile(sessionId,'#helper-download',own.file)&&JSON.stringify(requested().slice(asked))===JSON.stringify(['/Im-Tim-mI/Timffle-Helper/releases/download/v1.4.1/'+own.file]),{requested:requested().slice(asked),saved:saved().map(f=>path.basename(f))});
+    add('notice-window-button-downloads-the-installer',await clickAndWaitForFile(sessionId,'#helper-download',own.file)&&JSON.stringify(requested().slice(asked))===JSON.stringify(['/Im-Tim-mI/Timffle-Helper/releases/download/v1.5.1/'+own.file]),{requested:requested().slice(asked),saved:saved().map(f=>path.basename(f))});
     add('notice-window-download-is-the-file-of-the-release',await fs.readFile(path.join(downloads,own.file),'utf8').catch(()=>null)==='fake installer '+own.file);
     // The download changes neither the problem line nor the waiting line (which already says what happens next).
     await delay(600);
@@ -573,14 +573,14 @@ try{
    &&content.groups[0].text===T('timffle_helper_step_windows')&&content.groups[1].text===T('timffle_helper_step_macos')&&content.groups[2].text===stripTags('timffle_helper_step_linux',[command])
    &&content.groups[2].code===command&&content.groups[2].codeDir==='ltr'
    &&content.after===T('timffle_helper_step_after')
-   &&content.link.href==='https://github.com/Im-Tim-mI/Timffle-Helper/releases/tag/v1.4.0'&&content.link.target==='_blank'&&content.link.rel==='noopener noreferrer'&&content.link.text===T('timffle_helper_page_download').match(/<1>([^<]*)<\/1>/)[1],{content});
+   &&content.link.href==='https://github.com/Im-Tim-mI/Timffle-Helper/releases/tag/v1.5.1'&&content.link.target==='_blank'&&content.link.rel==='noopener noreferrer'&&content.link.text===T('timffle_helper_page_download').match(/<1>([^<]*)<\/1>/)[1],{content});
   add('install-page-lists-every-installer-for-its-system',content.groups.every((g,i)=>JSON.stringify(g.links.map(l=>l.label))===JSON.stringify(arranged[i].map(x=>x.label))&&g.links.every((l,k)=>l.href===RELEASE+arranged[i][k].file&&l.file===arranged[i][k].file&&l.fileDir==='ltr'&&l.target==='_blank'&&l.rel==='noopener noreferrer'&&l.current===(arranged[i][k].id===own.id?'true':null))),{groups:content.groups.map(g=>g.links.map(l=>l.label+(l.current?'*':'')))});
   assert.equal(listed.length,order.length);
   // A link on the install page downloads that file (a real click, as the other buttons).
   const linuxLink=await chrome.eval(page.sessionId,'(()=>{const a=document.querySelector(\'.helper-files a[href$="timffle-helper-linux-arm64.tar.gz"]\');a.scrollIntoView({block:"center"});const b=a.getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2}})()');
   const hadArm=saved().filter(f=>path.basename(f)==='timffle-helper-linux-arm64.tar.gz').length;
   for(const type of ['mousePressed','mouseReleased'])await chrome.send('Input.dispatchMouseEvent',{type,x:linuxLink.x,y:linuxLink.y,button:'left',clickCount:1},page.sessionId);
-  add('install-page-link-downloads-that-file',await waitSaved('timffle-helper-linux-arm64.tar.gz',hadArm+1)&&requested().at(-1)==='/Im-Tim-mI/Timffle-Helper/releases/download/v1.4.1/timffle-helper-linux-arm64.tar.gz');
+  add('install-page-link-downloads-that-file',await waitSaved('timffle-helper-linux-arm64.tar.gz',hadArm+1)&&requested().at(-1)==='/Im-Tim-mI/Timffle-Helper/releases/download/v1.5.1/timffle-helper-linux-arm64.tar.gz');
   await forget('timffle-helper-linux-arm64.tar.gz');
   await chrome.eval(page.sessionId,'document.querySelector("#helper-page-check").click()');
   const again=await chrome.wait(page.sessionId,pageStatusJs,12000);

@@ -300,7 +300,7 @@
         "message": "Windows: obre el fitxer baixat. Si Windows avisa que no reconeix el fitxer, comprova que és el que volies abans de deixar-lo executar."
     },
     "timffle_helper_step_macos": {
-        "message": "macOS: obre el fitxer zip baixat i fes doble clic al programa que hi ha dins. Si macOS el bloqueja, permet-lo a Configuració del Sistema → Privadesa i seguretat i torna-hi a fer doble clic."
+        "message": "macOS: obre el fitxer .pkg baixat i segueix l'instal·lador; no cal cap contrasenya d'administrador."
     },
     "timffle_helper_step_linux": {
         "message": "Linux: obre un terminal a la carpeta de la baixada i executa <1>$COMMAND$</1>",

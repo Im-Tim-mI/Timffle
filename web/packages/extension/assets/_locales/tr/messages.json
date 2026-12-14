@@ -330,7 +330,7 @@
         "message": "Windows: indirilen dosyayı açın. Windows dosyanın tanınmadığı konusunda uyarırsa, çalışmasına izin vermeden önce istediğiniz dosya olduğundan emin olun."
     },
     "timffle_helper_step_macos": {
-        "message": "macOS: indirilen zip dosyasını açın, sonra içindeki programa çift tıklayın. macOS engellerse, Sistem Ayarları → Gizlilik ve Güvenlik bölümünden izin verin ve yeniden çift tıklayın."
+        "message": "macOS: indirilen .pkg dosyasını açın ve yükleyiciyi izleyin; yönetici parolası gerekmez."
     },
     "timffle_helper_step_linux": {
         "message": "Linux: indirilen dosyanın bulunduğu klasörde bir terminal açın ve <1>$COMMAND$</1> komutunu çalıştırın",
