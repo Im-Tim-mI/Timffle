@@ -303,7 +303,7 @@
         "message": "Windows: avaa ladattu tiedosto. Jos Windows varoittaa, ettei tiedostoa tunnisteta, varmista, että se on oikea tiedosto, ennen kuin sallit sen suorittamisen."
     },
     "timffle_helper_step_macos": {
-        "message": "macOS: avaa ladattu zip-tiedosto ja kaksoisnapsauta sen sisällä olevaa ohjelmaa. Jos macOS estää sen, salli se kohdassa Järjestelmäasetukset → Tietosuoja ja turvallisuus ja kaksoisnapsauta uudelleen."
+        "message": "macOS: avaa ladattu .pkg-tiedosto ja seuraa asennusohjelmaa; ylläpitäjän salasanaa ei tarvita."
     },
     "timffle_helper_step_linux": {
         "message": "Linux: avaa pääte latauksen sisältävässä kansiossa ja suorita <1>$COMMAND$</1>",

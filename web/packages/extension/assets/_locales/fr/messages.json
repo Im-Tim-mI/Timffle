@@ -330,7 +330,7 @@
         "message": "Windows : ouvrez le fichier téléchargé. Si Windows signale que le fichier n'est pas reconnu, vérifiez que c'est bien le fichier voulu avant de le laisser s'exécuter."
     },
     "timffle_helper_step_macos": {
-        "message": "macOS : ouvrez le fichier zip téléchargé, puis double-cliquez sur le programme qu'il contient. Si macOS le bloque, autorisez-le dans Réglages Système → Confidentialité et sécurité, puis double-cliquez à nouveau."
+        "message": "macOS : ouvrez le fichier .pkg téléchargé et suivez le programme d'installation ; aucun mot de passe administrateur n'est nécessaire."
     },
     "timffle_helper_step_linux": {
         "message": "Linux : ouvrez un terminal dans le dossier du téléchargement et lancez <1>$COMMAND$</1>",

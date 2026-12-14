@@ -330,7 +330,7 @@
         "message": "Windows: abra o ficheiro transferido. Se o Windows avisar que o ficheiro não é reconhecido, confirme que é o ficheiro pretendido antes de permitir a execução."
     },
     "timffle_helper_step_macos": {
-        "message": "macOS: abra o ficheiro zip transferido e faça duplo clique no programa que está lá dentro. Se o macOS o bloquear, permita-o em Definições do Sistema → Privacidade e Segurança e volte a fazer duplo clique."
+        "message": "macOS: abra o ficheiro .pkg transferido e siga o instalador; não é precisa a palavra-passe de administrador."
     },
     "timffle_helper_step_linux": {
         "message": "Linux: abra um terminal na pasta da transferência e execute <1>$COMMAND$</1>",

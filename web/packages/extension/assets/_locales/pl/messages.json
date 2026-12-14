@@ -330,7 +330,7 @@
         "message": "Windows: otwórz pobrany plik. Jeśli Windows ostrzeże, że plik nie jest rozpoznawany, upewnij się, że to właściwy plik, zanim pozwolisz go uruchomić."
     },
     "timffle_helper_step_macos": {
-        "message": "macOS: otwórz pobrany plik zip, a następnie kliknij dwukrotnie program w środku. Jeśli macOS go zablokuje, zezwól na niego w Ustawienia systemowe → Prywatność i ochrona, a potem kliknij dwukrotnie jeszcze raz."
+        "message": "macOS: otwórz pobrany plik .pkg i postępuj zgodnie z instalatorem; hasło administratora nie jest potrzebne."
     },
     "timffle_helper_step_linux": {
         "message": "Linux: otwórz terminal w folderze z pobranym plikiem i uruchom <1>$COMMAND$</1>",

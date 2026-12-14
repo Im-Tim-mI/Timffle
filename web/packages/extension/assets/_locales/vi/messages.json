@@ -330,7 +330,7 @@
         "message": "Windows: hãy mở tệp đã tải về. Nếu Windows cảnh báo không nhận ra tệp, hãy kiểm tra đó đúng là tệp bạn muốn trước khi cho phép chạy."
     },
     "timffle_helper_step_macos": {
-        "message": "macOS: hãy mở tệp zip đã tải về, rồi nhấp đúp vào chương trình bên trong. Nếu macOS chặn, hãy cho phép trong Cài đặt hệ thống → Quyền riêng tư & Bảo mật, rồi nhấp đúp lại."
+        "message": "macOS: hãy mở tệp .pkg đã tải về và làm theo trình cài đặt; không cần mật khẩu quản trị viên."
     },
     "timffle_helper_step_linux": {
         "message": "Linux: hãy mở terminal trong thư mục chứa bản tải về và chạy <1>$COMMAND$</1>",

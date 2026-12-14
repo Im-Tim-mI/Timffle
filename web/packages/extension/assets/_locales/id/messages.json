@@ -324,7 +324,7 @@
         "message": "Windows: buka berkas yang diunduh. Jika Windows memperingatkan bahwa berkas tidak dikenali, pastikan itu berkas yang Anda maksud sebelum mengizinkannya berjalan."
     },
     "timffle_helper_step_macos": {
-        "message": "macOS: buka berkas zip yang diunduh, lalu klik dua kali program di dalamnya. Jika diblokir macOS, izinkan di Pengaturan Sistem → Privasi & Keamanan, lalu klik dua kali lagi."
+        "message": "macOS: buka berkas .pkg yang diunduh dan ikuti pemasang; kata sandi administrator tidak diperlukan."
     },
     "timffle_helper_step_linux": {
         "message": "Linux: buka terminal di folder tempat unduhan berada lalu jalankan <1>$COMMAND$</1>",

@@ -327,7 +327,7 @@
         "message": "Windows: odprite preneseno datoteko. Če Windows opozori, da datoteka ni prepoznana, preverite, ali je to datoteka, ki ste jo želeli, preden dovolite njen zagon."
     },
     "timffle_helper_step_macos": {
-        "message": "macOS: odprite preneseno datoteko zip in dvakrat kliknite program v njej. Če ga macOS blokira, ga dovolite v Sistemske nastavitve → Zasebnost in varnost ter znova dvakrat kliknite."
+        "message": "macOS: odprite preneseno datoteko .pkg in sledite namestitvenemu programu; skrbniško geslo ni potrebno."
     },
     "timffle_helper_step_linux": {
         "message": "Linux: odprite terminal v mapi s prenosom in zaženite <1>$COMMAND$</1>",

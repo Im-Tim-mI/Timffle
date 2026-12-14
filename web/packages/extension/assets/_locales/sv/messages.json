@@ -330,7 +330,7 @@
         "message": "Windows: öppna filen du laddade ner. Om Windows varnar för att filen inte känns igen, kontrollera att det är rätt fil innan du låter den köras."
     },
     "timffle_helper_step_macos": {
-        "message": "macOS: öppna zip-filen du laddade ner och dubbelklicka på programmet i den. Om macOS blockerar det, tillåt det i Systeminställningar → Integritet och säkerhet och dubbelklicka igen."
+        "message": "macOS: öppna .pkg-filen du laddade ner och följ installationsprogrammet; inget administratörslösenord behövs."
     },
     "timffle_helper_step_linux": {
         "message": "Linux: öppna en terminal i mappen med nedladdningen och kör <1>$COMMAND$</1>",

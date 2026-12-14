@@ -38,7 +38,7 @@ test("every installer is one file of the repository's release, and no two share 
     for (const installer of HELPER_INSTALLERS) {
         assert.match(
             installer.file,
-            /^timffle-helper-(?:windows|macos|linux)-[a-z0-9]+\.(?:exe|zip|tar\.gz)$/u,
+            /^timffle-helper-(?:windows|macos|linux)-[a-z0-9]+\.(?:exe|pkg|tar\.gz)$/u,
             installer.id,
         );
         assert.ok(installer.file.includes(installer.id), installer.id);
@@ -89,7 +89,7 @@ test("the installers are the ones of the helper this extension is made for", () 
         const written = new Set(
             fs
                 .readFileSync(packager, "utf8")
-                .match(/timffle-helper-[a-z0-9-]+\.(?:exe|zip|tar\.gz)/gu),
+                .match(/timffle-helper-[a-z0-9-]+\.(?:exe|pkg|tar\.gz)/gu),
         );
         assert.deepEqual(
             [...written].sort(),

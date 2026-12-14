@@ -55,7 +55,7 @@
     "timffle_helper_page_intro": "Nettspill trenger TCP-tilkoblinger, som Chrome-utvidelser ikke kan åpne, så Timffle bruker et lite hjelpeprogram. Installer det én gang; etter det starter Chrome det selv hver gang et spill kobler til, og lukker det igjen.",
     "timffle_helper_page_downloads": "Last ned installasjonsprogrammet for systemet ditt:",
     "timffle_helper_step_windows": "Windows: åpne filen du lastet ned. Hvis Windows advarer om at filen ikke gjenkjennes, sjekker du at det er filen du mente før du lar den kjøre.",
-    "timffle_helper_step_macos": "macOS: åpne zip-filen du lastet ned, og dobbeltklikk på programmet i den. Hvis macOS blokkerer det, tillater du det i Systeminnstillinger → Personvern og sikkerhet og dobbeltklikker på nytt.",
+    "timffle_helper_step_macos": "macOS: åpne .pkg-filen du lastet ned, og følg installasjonsprogrammet; du trenger ikke administratorpassord.",
     "timffle_helper_step_linux": "Linux: åpne en terminal i mappen med nedlastingen og kjør <1>$COMMAND$</1>",
     "timffle_helper_step_after": "Sjekk deretter på nytt. Hvis det fortsatt står at hjelperen ikke er installert, avslutter du Chrome helt (også bakgrunnsprosessene), starter det på nytt og sjekker én gang til.",
     "timffle_helper_page_safe": "Installasjonsprogrammet fungerer bare for din egen brukerkonto: det trenger ikke administratorrettigheter, installerer ingen bakgrunnstjeneste og endrer ingen sikkerhetsinnstillinger.",

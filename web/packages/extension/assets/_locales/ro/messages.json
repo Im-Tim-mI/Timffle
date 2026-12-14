@@ -330,7 +330,7 @@
         "message": "Windows: deschide fișierul descărcat. Dacă Windows avertizează că fișierul nu este recunoscut, verifică dacă este fișierul dorit înainte de a-l lăsa să ruleze."
     },
     "timffle_helper_step_macos": {
-        "message": "macOS: deschide fișierul zip descărcat, apoi dă dublu clic pe programul din el. Dacă macOS îl blochează, permite-l din Setări de sistem → Confidențialitate și securitate, apoi dă din nou dublu clic."
+        "message": "macOS: deschide fișierul .pkg descărcat și urmează programul de instalare; nu este nevoie de parola de administrator."
     },
     "timffle_helper_step_linux": {
         "message": "Linux: deschide un terminal în folderul cu descărcarea și rulează <1>$COMMAND$</1>",

@@ -1,9 +1,12 @@
 """Regressions for the helper downloads: package-installers.py and package-helper-installers.sh.
 
 Run: cd timffle/helper/installer-tests && python3 -I test_installers.py
-PackagerTests use tiny synthetic PE/Mach-O/ELF stubs (validation fixtures, never executed); every
-fixture lives in a TemporaryDirectory. RealBuildTests are skipped without a Go toolchain (GO or go on
-PATH): they cross-compile and package with timffle/scripts/package-helper-installers.sh, extract the
+PackagerTests use tiny synthetic PE/Mach-O/ELF stubs (validation fixtures, never executed) and a
+synthetic macOS package directory (two files that start with the xar magic, build-pkg.sh's signed/ tree
+and SHA256SUMS.txt; no real .pkg is built or opened here); every fixture lives in a TemporaryDirectory.
+RealBuildTests are skipped without a Go toolchain (GO or go on PATH): they cross-compile with
+timffle/scripts/package-helper-installers.sh compile, stand in for the Mac stage with a synthetic package
+directory made from the build's own darwin binaries, package with its package stage, extract the
 linux-x64 tar.gz and run the extracted helper without arguments under a throw-away HOME and XDG
 directories (never the real ones), then --uninstall. With wine and wineserver on PATH they also run
 the Windows x64 download in a fresh temporary Wine prefix (test_windows_registry.py). Their files
@@ -30,7 +33,6 @@ import tempfile
 import time
 import unittest
 from unittest import mock
-import zipfile
 
 
 HERE = Path(__file__).resolve().parent
@@ -52,12 +54,15 @@ NAMES = {
     "windows-amd64": "timffle-helper-windows-x64.exe",
     "windows-arm64": "timffle-helper-windows-arm64.exe",
     "windows-386": "timffle-helper-windows-x86.exe",
-    "darwin-arm64": "timffle-helper-macos-arm64.zip",
-    "darwin-amd64": "timffle-helper-macos-x64.zip",
+    "darwin-arm64": "timffle-helper-macos-arm64.pkg",
+    "darwin-amd64": "timffle-helper-macos-x64.pkg",
     "linux-amd64": "timffle-helper-linux-x64.tar.gz",
     "linux-arm64": "timffle-helper-linux-arm64.tar.gz",
 }
 OUTPUT_NAMES = sorted([*NAMES.values(), "LICENSES.txt", "SHA256SUMS.txt"])
+DARWIN = ("darwin-arm64", "darwin-amd64")
+# The output of helper/macos/build-pkg.sh: the two packages, the signed binaries and the hash list over these four.
+PKG_DIR_NAMES = sorted([NAMES["darwin-arm64"], NAMES["darwin-amd64"], "SHA256SUMS.txt", "signed"])
 FIXED_EPOCH = calendar.timegm((2026, 10, 15, 0, 0, 0))
 ORIGIN = b"chrome-extension://eandddnbchclalbjkhfelhjhpijifcog/"
 GO_LICENSE_TEXT = "Copyright 2009 The Go Authors.\n\nSynthetic licence fixture, not Go's licence text.\n"
@@ -104,6 +109,26 @@ def stub(target, **change):
     return bytes(data)
 
 
+def fake_pkg(target):
+    """Stands in for a flat installer package: the xar magic and some bytes. Never a real package."""
+    return b"xar!" + b"\x00\x1c\x00\x01" + (target + " synthetic package fixture, not an installer\n").encode("ascii") * 8
+
+
+def write_pkg_dir(pkg_dir, binaries):
+    """A stand-in for build-pkg.sh's output: fake packages, binaries as the signed copies, SHA256SUMS.txt over the four."""
+    sums = []
+    for target in DARWIN:
+        (pkg_dir / "signed" / target).mkdir(parents=True)
+        signed = pkg_dir / "signed" / target / "timffle-socket-helper"
+        signed.write_bytes(binaries[target])
+        signed.chmod(0o755)
+        (pkg_dir / NAMES[target]).write_bytes(fake_pkg(target))
+    for name in (NAMES["darwin-arm64"], NAMES["darwin-amd64"], "signed/darwin-arm64/timffle-socket-helper",
+                 "signed/darwin-amd64/timffle-socket-helper"):
+        sums.append("%s  %s\n" % (hashlib.sha256((pkg_dir / name).read_bytes()).hexdigest(), name))
+    (pkg_dir / "SHA256SUMS.txt").write_text("".join(sums), encoding="ascii")
+
+
 class PackagerTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="helper-downloads-tests-")
@@ -118,6 +143,10 @@ class PackagerTests(unittest.TestCase):
             path.write_bytes(stub(target))
             path.chmod(0o755)
             self.paths[target] = path
+        self.pkgs = self.root / "macos-pkg"
+        self.pkgs.mkdir()
+        write_pkg_dir(self.pkgs, {target: self.paths[target].read_bytes() for target in DARWIN})
+        self.sums = self.pkgs / "SHA256SUMS.txt"
         self.go_license = self.root / "GO-LICENSE"
         self.go_license.write_text(GO_LICENSE_TEXT)
         self.out = self.root / "downloads"
@@ -126,7 +155,7 @@ class PackagerTests(unittest.TestCase):
         # The path check's report goes to self.printed instead of the test log.
         self.printed = io.StringIO()
         with contextlib.redirect_stdout(self.printed), contextlib.redirect_stderr(self.printed):
-            return installers.package_installers(self.bin, self.out if out is None else out, self.go_license)
+            return installers.package_installers(self.bin, self.pkgs, self.out if out is None else out, self.go_license)
 
     def refused(self, pattern, out=None):
         out = self.out if out is None else out
@@ -149,18 +178,94 @@ class PackagerTests(unittest.TestCase):
         for target in ("windows-amd64", "windows-arm64", "windows-386"):
             self.assertEqual((self.out / NAMES[target]).read_bytes(), self.paths[target].read_bytes())
 
-    def test_macos_zips_hold_one_executable_entry(self):
+    def test_macos_packages_are_the_inputs_byte_for_byte(self):
         self.make()
-        for target in ("darwin-arm64", "darwin-amd64"):
-            with self.subTest(target=target), zipfile.ZipFile(self.out / NAMES[target]) as archive:
-                self.assertIsNone(archive.testzip())
-                [item] = archive.infolist()
-                self.assertEqual(item.filename, NAMES[target][:-len(".zip")])
-                self.assertFalse(item.is_dir())
-                self.assertEqual((item.create_system, item.external_attr >> 16), (3, stat.S_IFREG | 0o755))
-                self.assertEqual((item.extra, item.comment, archive.comment, item.flag_bits), (b"", b"", b"", 0))
-                self.assertEqual((item.date_time, item.compress_type), ((2026, 10, 15, 0, 0, 0), zipfile.ZIP_DEFLATED))
-                self.assertEqual(archive.read(item), self.paths[target].read_bytes())
+        for target in DARWIN:
+            with self.subTest(target=target):
+                data = (self.out / NAMES[target]).read_bytes()
+                self.assertEqual(data, (self.pkgs / NAMES[target]).read_bytes())
+                self.assertEqual(data[:4], b"xar!")
+        # The directory the packages came from is left as it was.
+        self.assertEqual(sorted(os.listdir(self.pkgs)), PKG_DIR_NAMES)
+
+    def test_macos_package_without_xar_magic_is_refused(self):
+        path = self.pkgs / NAMES["darwin-arm64"]
+        clean = path.read_bytes()
+        for data in (b"PK\x03\x04" + clean[4:], clean[1:], b"", b"xar"):
+            with self.subTest(size=len(data)):
+                path.write_bytes(data)
+                self.rewrite_sums()
+                self.refused("xar magic missing")
+        path.write_bytes(clean)
+        self.rewrite_sums()
+        self.make()
+
+    def test_macos_package_hash_mismatch_is_refused(self):
+        path = self.pkgs / NAMES["darwin-amd64"]
+        path.write_bytes(path.read_bytes() + b"\x00")  # the list still names the old bytes
+        self.refused("timffle-helper-macos-x64[.]pkg does not match SHA256SUMS[.]txt")
+
+    def test_bin_dir_darwin_binary_must_be_the_signed_one(self):
+        # A header-valid binary that differs from the signed copy: one byte of padding.
+        for target in DARWIN:
+            with self.subTest(target=target):
+                clean = self.paths[target].read_bytes()
+                self.paths[target].write_bytes(clean[:0x2F0] + b"\x01" + clean[0x2F1:])
+                self.refused("is not the signed binary")
+                self.paths[target].write_bytes(clean)
+        # The signed/ copy itself must be the one the list names.
+        signed = self.pkgs / "signed" / "darwin-arm64" / "timffle-socket-helper"
+        clean = signed.read_bytes()
+        signed.write_bytes(clean[:0x2F0] + b"\x01" + clean[0x2F1:])
+        self.refused("signed/darwin-arm64/timffle-socket-helper does not match")
+        signed.write_bytes(clean)
+        self.make()
+
+    def test_missing_or_malformed_sha256sums_is_refused(self):
+        clean = self.sums.read_text(encoding="ascii")
+        self.sums.unlink()
+        self.refused("SHA256SUMS[.]txt")
+        for text, pattern in (
+            ("", "must list exactly"),
+            (clean.splitlines(keepends=True)[0] * 2 + "".join(clean.splitlines(keepends=True)[1:]), "repeated"),
+            (clean.replace("  signed/darwin-amd64/", "  signed/darwin-arm64x/"), "must list exactly"),
+            (clean.replace("  ", " "), "unexpected"),
+            (clean + "0" * 64 + "  LICENSES.txt\n", "must list exactly"),
+            (clean.upper(), "unexpected"),
+        ):
+            with self.subTest(text=text[:40]):
+                self.sums.write_text(text, encoding="ascii")
+                self.refused(pattern)
+        self.sums.write_text(clean, encoding="ascii")
+        self.make()
+
+    def test_macos_package_directory_holds_exactly_the_build_output(self):
+        # Exactly the two packages, SHA256SUMS.txt and signed/<darwin target>/timffle-socket-helper: nothing else.
+        extra = self.pkgs / "notes.txt"
+        extra.write_text("x")
+        self.refused("must hold exactly")
+        extra.unlink()
+        (self.pkgs / "signed" / "README").write_text("x")
+        self.refused("signed/ must hold exactly")
+        (self.pkgs / "signed" / "README").unlink()
+        (self.pkgs / "signed" / "darwin-arm64" / "install.json").write_text("{}")
+        self.refused("must hold exactly timffle-socket-helper")
+        (self.pkgs / "signed" / "darwin-arm64" / "install.json").unlink()
+        shutil.rmtree(self.pkgs / "signed" / "darwin-amd64")
+        self.refused("signed/ must hold exactly")
+        (self.pkgs / NAMES["darwin-amd64"]).unlink()
+        shutil.rmtree(self.pkgs)
+        self.refused("does not exist")
+        self.pkgs.mkdir()
+        write_pkg_dir(self.pkgs, {target: self.paths[target].read_bytes() for target in DARWIN})
+        self.make()
+
+    def rewrite_sums(self):
+        lines = []
+        for line in self.sums.read_text(encoding="ascii").splitlines():
+            name = line.split("  ", 1)[1]
+            lines.append("%s  %s\n" % (hashlib.sha256((self.pkgs / name).read_bytes()).hexdigest(), name))
+        self.sums.write_text("".join(lines), encoding="ascii")
 
     def test_linux_tar_gz_hold_one_executable_member(self):
         self.make()
@@ -241,6 +346,13 @@ class PackagerTests(unittest.TestCase):
         self.refused("Symlink")
         binary.unlink()
         moved.rename(binary)
+        pkg = self.pkgs / NAMES["darwin-arm64"]
+        moved = self.root / "moved-pkg"
+        pkg.rename(moved)
+        pkg.symlink_to(moved)
+        self.refused("Symlink")
+        pkg.unlink()
+        moved.rename(pkg)
         parent = self.root / "linked-parent"
         parent.symlink_to(self.root, target_is_directory=True)
         self.refused("Symlink", parent / "downloads")
@@ -251,6 +363,9 @@ class PackagerTests(unittest.TestCase):
 
     def test_hardlinked_input_is_refused(self):
         os.link(self.paths["darwin-amd64"], self.root / "second-name")
+        self.refused("non-linked regular input")
+        (self.root / "second-name").unlink()
+        os.link(self.pkgs / NAMES["darwin-amd64"], self.root / "second-name")
         self.refused("non-linked regular input")
 
     def test_every_target_is_required_and_nothing_else(self):
@@ -292,8 +407,11 @@ class PackagerTests(unittest.TestCase):
                 self.paths[target].write_bytes(stub(target, **change))
                 self.refused(pattern)
                 self.paths[target].write_bytes(clean)
-        # Intel Macs run unsigned code; only arm64 needs the ad-hoc signature.
+        # Intel Macs run unsigned code; only arm64 needs the ad-hoc signature (a Developer ID signature adds the
+        # same load command, so a signed binary passes too).
         self.paths["darwin-amd64"].write_bytes(stub("darwin-amd64", signed=False))
+        (self.pkgs / "signed" / "darwin-amd64" / "timffle-socket-helper").write_bytes(stub("darwin-amd64", signed=False))
+        self.rewrite_sums()
         self.make()
 
     def test_truncated_input_is_refused(self):
@@ -315,6 +433,11 @@ class PackagerTests(unittest.TestCase):
                 path.write_bytes(clean)
         self.go_license.write_bytes(GO_LICENSE_TEXT.encode() + marker)
         self.refused("Private key material")
+        self.go_license.write_text(GO_LICENSE_TEXT)
+        pkg = self.pkgs / NAMES["darwin-arm64"]
+        pkg.write_bytes(pkg.read_bytes() + marker)
+        self.rewrite_sums()
+        self.refused("Private key material")
 
     def test_test_builds_and_missing_execute_bits_are_refused(self):
         path = self.paths["linux-amd64"]
@@ -333,7 +456,7 @@ class PackagerTests(unittest.TestCase):
         fake_home = "/srv/timffle-planted-home"
         path = self.paths["windows-amd64"]
         path.write_bytes(path.read_bytes() + fake_home.encode() + b"/go/src/runtime/proc.go")
-        result = self.cli(self.bin, self.out, env={"HOME": fake_home})
+        result = self.cli(self.bin, self.pkgs, self.out, env={"HOME": fake_home})
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(self.out.exists())
         self.assertIn("timffle-helper-windows-x64.exe", result.stderr)
@@ -369,15 +492,16 @@ class PackagerTests(unittest.TestCase):
         self.assertFalse(self.out.exists())
 
     def test_command_line(self):
-        result = self.cli(self.bin, self.out)
+        result = self.cli(self.bin, self.pkgs, self.out)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Created helper downloads:", result.stdout)
-        self.assertIn("check-no-build-paths: OK (9 files, 4 archive members", result.stdout)
+        self.assertIn("check-no-build-paths: OK (9 files, 2 archive members", result.stdout)
         self.assertEqual(sorted(os.listdir(self.out)), OUTPUT_NAMES)
-        result = self.cli(self.bin, self.out)
+        result = self.cli(self.bin, self.pkgs, self.out)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Output already exists", result.stderr)
-        for args, env in (((self.bin,), {}), ((self.bin, self.root / "x", "extra"), {}), ((self.bin, self.root / "y"), {"GO_LICENSE": ""})):
+        for args, env in (((self.bin, self.pkgs), {}), ((self.bin, self.root / "x"), {}), ((self.bin, self.pkgs, self.root / "x", "extra"), {}),
+                          ((self.bin, self.pkgs, self.root / "y"), {"GO_LICENSE": ""}), ((self.bin, self.bin, self.root / "y"), {})):
             with self.subTest(args=args, env=env):
                 result = self.cli(*args, env=env)
                 self.assertNotEqual(result.returncode, 0)
@@ -417,30 +541,56 @@ class RealBuildTests(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if k not in {"GOFLAGS", "GOWORK"}}
         env["GO"] = go
         build = cls.root / "build"
-        result = subprocess.run(["sh", str(WRAPPER), str(build)], env=env, stdout=subprocess.PIPE,
+        cls.bin, cls.out, cls.pkgs = build / "installers-bin", build / "installers", cls.root / "macos-pkg"
+        result = subprocess.run(["sh", str(WRAPPER), "compile", str(build)], env=env, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, text=True, timeout=1800)
         if result.returncode != 0:
-            raise AssertionError("package-helper-installers.sh failed:\n" + result.stdout)
-        cls.log, cls.bin, cls.out = result.stdout, build / "installers-bin", build / "installers"
+            raise AssertionError("package-helper-installers.sh compile failed:\n" + result.stdout)
+        cls.compile_log = result.stdout
+        # The Mac stage cannot run here: a synthetic package directory made from the build's own darwin binaries
+        # stands in for build-pkg.sh (so the "signed" binaries are the unsigned build).
+        cls.pkgs.mkdir()
+        write_pkg_dir(cls.pkgs, {target: (cls.bin / target / "timffle-socket-helper").read_bytes() for target in DARWIN})
+        result = subprocess.run(["sh", str(WRAPPER), "package", str(cls.pkgs), str(build)], env=env, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True, timeout=600)
+        if result.returncode != 0:
+            raise AssertionError("package-helper-installers.sh package failed:\n" + result.stdout)
+        cls.log = result.stdout
         cls.go_license = subprocess.run([go, "env", "GOROOT"], env=env, stdout=subprocess.PIPE, text=True, check=True).stdout.strip() + "/LICENSE"
 
     def test_wrapper_output_and_files(self):
         self.assertEqual(sorted(os.listdir(self.out)), OUTPUT_NAMES)
-        self.assertIn("check-no-build-paths: OK (9 files, 4 archive members", self.log)
+        self.assertIn("helper/macos/build-pkg.sh", self.compile_log)  # the printed next step
+        self.assertIn(str(self.bin), self.compile_log)
+        self.assertIn("check-no-build-paths: OK (9 files, 2 archive members", self.log)
         self.assertIn((self.out / "SHA256SUMS.txt").read_text(), self.log)
         for name in OUTPUT_NAMES:
             self.assertIn(name, self.log)
+        # The second stage refuses to run twice (the packager never overwrites) and without the package directory.
+        env = dict(os.environ, GO=find_go())
+        result = subprocess.run(["sh", str(WRAPPER), "package", str(self.pkgs), str(self.out.parent)], env=env,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("already exists", result.stdout)
+        for args in (("compile", str(self.out.parent)), ("package", str(self.root / "missing"), str(self.root / "other")), ("bogus",), ()):
+            with self.subTest(args=args):
+                result = subprocess.run(["sh", str(WRAPPER), *args], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertFalse((self.root / "other").exists())
 
     def test_downloads_match_the_build_and_are_reproducible(self):
         for target, name in NAMES.items():
             binary = self.bin / target / ("timffle-socket-helper" + (".exe" if target.startswith("windows-") else ""))
             data = (self.out / name).read_bytes()
-            if name.endswith((".zip", ".tar.gz")):
+            if name.endswith(".tar.gz"):
                 data = installers.unpacked(name, data)
+            elif name.endswith(".pkg"):
+                self.assertEqual(data, (self.pkgs / name).read_bytes(), name)
+                continue
             self.assertEqual(data, binary.read_bytes(), name)
         printed = io.StringIO()
         with contextlib.redirect_stdout(printed):
-            again = installers.package_installers(self.bin, self.root / "again", self.go_license)
+            again = installers.package_installers(self.bin, self.pkgs, self.root / "again", self.go_license)
         self.assertIn("check-no-build-paths: OK", printed.getvalue())
         for name in OUTPUT_NAMES:
             self.assertEqual((again / name).read_bytes(), (self.out / name).read_bytes(), name)

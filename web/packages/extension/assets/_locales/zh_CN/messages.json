@@ -330,7 +330,7 @@
         "message": "Windows：打开下载的文件。如果 Windows 警告无法识别这个文件，请先确认它就是你要的文件，再允许运行。"
     },
     "timffle_helper_step_macos": {
-        "message": "macOS：打开下载的 zip 文件，双击里面的程序。如果 macOS 拦截了它，请在系统设置 → 隐私与安全性中允许，然后再双击一次。"
+        "message": "macOS：打开下载的 .pkg 文件，按安装程序的指示操作；不需要管理员密码。"
     },
     "timffle_helper_step_linux": {
         "message": "Linux：在下载文件所在的文件夹打开终端，运行 <1>$COMMAND$</1>",

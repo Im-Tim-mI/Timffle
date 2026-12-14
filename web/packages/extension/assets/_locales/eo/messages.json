@@ -192,7 +192,7 @@
         "message": "Windows: malfermu la elŝutitan dosieron. Se Windows avertas, ke la dosiero ne estas rekonata, kontrolu, ke ĝi estas la dosiero, kiun vi volis, antaŭ ol lasi ĝin ruliĝi."
     },
     "timffle_helper_step_macos": {
-        "message": "macOS: malfermu la elŝutitan zip-dosieron, poste duoble alklaku la programon en ĝi. Se macOS blokas ĝin, permesu ĝin en Sistemaj Agordoj → Privateco kaj sekureco, poste duoble alklaku denove."
+        "message": "macOS: malfermu la elŝutitan .pkg-dosieron kaj sekvu la instalilon; administranta pasvorto ne estas bezonata."
     },
     "timffle_helper_step_linux": {
         "message": "Linux: malfermu terminalon en la dosierujo kun la elŝuto kaj rulu <1>$COMMAND$</1>",

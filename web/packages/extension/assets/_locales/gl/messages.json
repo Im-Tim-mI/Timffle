@@ -192,7 +192,7 @@
         "message": "Windows: abre o ficheiro descargado. Se Windows avisa de que non recoñece o ficheiro, comproba que é o que querías antes de deixalo executar."
     },
     "timffle_helper_step_macos": {
-        "message": "macOS: abre o ficheiro zip descargado e fai dobre clic no programa que contén. Se macOS o bloquea, permíteo en Axustes do Sistema → Privacidade e seguridade e volve facer dobre clic."
+        "message": "macOS: abre o ficheiro .pkg descargado e segue o instalador; non fai falta o contrasinal de administrador."
     },
     "timffle_helper_step_linux": {
         "message": "Linux: abre un terminal no cartafol da descarga e executa <1>$COMMAND$</1>",

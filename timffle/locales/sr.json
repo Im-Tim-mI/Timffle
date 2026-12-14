@@ -55,7 +55,7 @@
     "timffle_helper_page_intro": "Onlajn igre traže TCP veze, koje proširenja za Chrome ne mogu da otvore, pa Timffle koristi mali pomoćni program. Instalirajte ga jednom; posle toga ga Chrome sam pokreće kad god se igra povezuje i ponovo ga zatvara.",
     "timffle_helper_page_downloads": "Preuzmite instalacioni program za svoj sistem:",
     "timffle_helper_step_windows": "Windows: otvorite preuzetu datoteku. Ako Windows upozori da datoteka nije prepoznata, proverite da li je to datoteka koju ste želeli pre nego što je dozvolite.",
-    "timffle_helper_step_macos": "macOS: otvorite preuzetu zip datoteku, a zatim dvaput kliknite program u njoj. Ako ga macOS blokira, dozvolite ga u Podešavanja sistema → Privatnost i bezbednost, pa ponovo dvaput kliknite.",
+    "timffle_helper_step_macos": "macOS: otvorite preuzetu .pkg datoteku i pratite uputstva instalacionog programa; administratorska lozinka nije potrebna.",
     "timffle_helper_step_linux": "Linux: otvorite terminal u fascikli sa preuzetom datotekom i pokrenite <1>$COMMAND$</1>",
     "timffle_helper_step_after": "Zatim ponovo proverite. Ako i dalje piše da pomoćnik nije instaliran, potpuno zatvorite Chrome (uključujući procese u pozadini), pokrenite ga ponovo i proverite još jednom.",
     "timffle_helper_page_safe": "Instalacioni program radi samo za vaš korisnički nalog: ne traži administratorska prava, ne instalira pozadinsku uslugu i ne menja nijedno bezbednosno podešavanje.",

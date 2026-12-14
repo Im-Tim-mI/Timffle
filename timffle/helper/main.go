@@ -13,7 +13,7 @@ import (
 	"strings"
 )
 
-const version = "1.5.0"
+const version = "1.5.1"
 const callerOrigin = "chrome-extension://eandddnbchclalbjkhfelhjhpijifcog/"
 
 // stdinIsTerminal reports whether in is an interactive console; a variable so

@@ -315,7 +315,7 @@
         "message": "Windows: otvorte stiahnutý súbor. Ak Windows varuje, že súbor nepozná, overte, že je to súbor, ktorý ste chceli, a až potom ho nechajte spustiť."
     },
     "timffle_helper_step_macos": {
-        "message": "macOS: otvorte stiahnutý súbor zip a dvakrát kliknite na program v ňom. Ak ho macOS zablokuje, povoľte ho v Nastavenia systému → Súkromie a zabezpečenie a kliknite naň znova dvakrát."
+        "message": "macOS: otvorte stiahnutý súbor .pkg a postupujte podľa inštalátora; heslo správcu nie je potrebné."
     },
     "timffle_helper_step_linux": {
         "message": "Linux: otvorte terminál v priečinku so stiahnutým súborom a spustite <1>$COMMAND$</1>",

@@ -330,7 +330,7 @@
         "message": "Windows：開啟下載的檔案。如果 Windows 警告無法辨識這個檔案，請先確認它就是你要的檔案，再允許執行。"
     },
     "timffle_helper_step_macos": {
-        "message": "macOS：開啟下載的 zip 檔，連按兩下裡面的程式。如果 macOS 擋下它，請在系統設定 → 隱私權與安全性中允許，再連按兩下一次。"
+        "message": "macOS：開啟下載的 .pkg 檔，照安裝程式的指示操作；不需要系統管理員密碼。"
     },
     "timffle_helper_step_linux": {
         "message": "Linux：在下載檔所在的資料夾開啟終端機，執行 <1>$COMMAND$</1>",

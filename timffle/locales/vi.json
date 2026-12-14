@@ -55,7 +55,7 @@
     "timffle_helper_page_intro": "Game trực tuyến cần kết nối TCP mà tiện ích Chrome không thể mở, nên Timffle dùng một chương trình hỗ trợ nhỏ. Chỉ cần cài đặt một lần; sau đó Chrome tự khởi động nó mỗi khi game kết nối và đóng lại.",
     "timffle_helper_page_downloads": "Tải trình cài đặt dành cho hệ thống của bạn:",
     "timffle_helper_step_windows": "Windows: hãy mở tệp đã tải về. Nếu Windows cảnh báo không nhận ra tệp, hãy kiểm tra đó đúng là tệp bạn muốn trước khi cho phép chạy.",
-    "timffle_helper_step_macos": "macOS: hãy mở tệp zip đã tải về, rồi nhấp đúp vào chương trình bên trong. Nếu macOS chặn, hãy cho phép trong Cài đặt hệ thống → Quyền riêng tư & Bảo mật, rồi nhấp đúp lại.",
+    "timffle_helper_step_macos": "macOS: hãy mở tệp .pkg đã tải về và làm theo trình cài đặt; không cần mật khẩu quản trị viên.",
     "timffle_helper_step_linux": "Linux: hãy mở terminal trong thư mục chứa bản tải về và chạy <1>$COMMAND$</1>",
     "timffle_helper_step_after": "Sau đó kiểm tra lại. Nếu vẫn báo chưa cài trình hỗ trợ, hãy thoát hoàn toàn Chrome (kể cả các tiến trình chạy nền), mở lại và kiểm tra thêm một lần.",
     "timffle_helper_page_safe": "Trình cài đặt chỉ hoạt động cho tài khoản người dùng của bạn: không cần quyền quản trị, không cài dịch vụ chạy nền và không thay đổi bất kỳ cài đặt bảo mật nào.",

@@ -240,8 +240,8 @@
         "description": "One line of the install page, for Windows, below the download links. Start the line with the system name (Windows)."
     },
     "timffle_helper_step_macos": {
-        "message": "macOS: open the downloaded zip file, then double-click the program inside. If macOS blocks it, allow it in System Settings → Privacy & Security, then double-click it again.",
-        "description": "One line of the install page, for macOS, below the download links. “zip” is the file type and stays in Latin letters. “System Settings → Privacy & Security” is where macOS lets the user allow a blocked file: use the names macOS shows in your language. Start the line with the system name (macOS)."
+        "message": "macOS: open the downloaded .pkg file and follow the installer; no administrator password is needed.",
+        "description": "One line of the install page, for macOS, below the download links. “.pkg” is the file type and stays in Latin letters. The installer is macOS's standard Installer window (the package is signed and notarized, so macOS does not block it); it installs for the current user only, so there is no password step. Start the line with the system name (macOS)."
     },
     "timffle_helper_step_linux": {
         "message": "Linux: open a terminal in the folder with the download and run <1>$COMMAND$</1>",

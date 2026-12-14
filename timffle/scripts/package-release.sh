@@ -8,9 +8,13 @@
 #   INCLUDE_LINUX_ARM64  1 adds the linux/arm64 helper (default 1, as in the published release)
 #   SKIP_PATH_CHECK=1    do not refuse a ZIP that carries this machine's home directory or user name (a ZIP that
 #                        never leaves this machine; never upload such a ZIP)
+#   MACOS_SIGNED_BIN     the output directory of timffle/helper/macos/build-pkg.sh (made on a Mac): its
+#                        signed/darwin-*/timffle-socket-helper replace the freshly compiled macOS helpers, so the
+#                        ZIP's helper/bin/darwin-* are the same bytes as the signed .pkg downloads. Without it the
+#                        macOS helpers in the ZIP carry only the Go linker's ad-hoc signature.
 # Output: BUILD_DIR/out/timffle-chrome-<VERSION4>.zip and a matching SHA256SUMS file.
 #
-# The helper binaries are cross-compiled only; they are not signed or notarized.
+# The Windows and Linux helper binaries are cross-compiled only; they are not signed.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -36,6 +40,20 @@ mkdir -p "$OUT"
 
 echo "== Cross-compiling the helper =="
 INCLUDE_LINUX_ARM64=${INCLUDE_LINUX_ARM64:-1} GO=${GO:-go} "$ROOT/helper/build.sh" "$BIN"
+
+if [ -n "${MACOS_SIGNED_BIN:-}" ]; then
+  echo "== Using the signed macOS helpers from $MACOS_SIGNED_BIN =="
+  [ -f "$MACOS_SIGNED_BIN/SHA256SUMS.txt" ] || die "$MACOS_SIGNED_BIN has no SHA256SUMS.txt (not a build-pkg.sh output)"
+  for t in darwin-arm64 darwin-amd64; do
+    src=$MACOS_SIGNED_BIN/signed/$t/timffle-socket-helper
+    [ -f "$src" ] || die "$src is missing"
+    want=$(sed -n "s|^\([0-9a-f]\{64\}\)  signed/$t/timffle-socket-helper\$|\1|p" "$MACOS_SIGNED_BIN/SHA256SUMS.txt")
+    have=$(sha256sum "$src" 2>/dev/null | cut -d' ' -f1 || shasum -a 256 "$src" | cut -d' ' -f1)
+    [ -n "$want" ] && [ "$want" = "$have" ] || die "$src does not match $MACOS_SIGNED_BIN/SHA256SUMS.txt"
+    cp "$src" "$BIN/$t/timffle-socket-helper"
+    chmod 755 "$BIN/$t/timffle-socket-helper"
+  done
+fi
 
 echo "== Packaging =="
 GO_LICENSE=$("${GO:-go}" env GOROOT)/LICENSE python3 -I "$ROOT/helper/package.py" "$EXT_ZIP" "$BIN" "$EXT_ID" "$ZIP"

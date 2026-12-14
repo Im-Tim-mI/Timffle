@@ -55,7 +55,7 @@
     "timffle_helper_page_intro": "Game online memerlukan koneksi TCP yang tidak dapat dibuka oleh ekstensi Chrome, jadi Timffle memakai program pembantu kecil. Pasang sekali saja; setelah itu Chrome menjalankannya sendiri setiap kali game terhubung dan menutupnya lagi.",
     "timffle_helper_page_downloads": "Unduh pemasang untuk sistem Anda:",
     "timffle_helper_step_windows": "Windows: buka berkas yang diunduh. Jika Windows memperingatkan bahwa berkas tidak dikenali, pastikan itu berkas yang Anda maksud sebelum mengizinkannya berjalan.",
-    "timffle_helper_step_macos": "macOS: buka berkas zip yang diunduh, lalu klik dua kali program di dalamnya. Jika diblokir macOS, izinkan di Pengaturan Sistem → Privasi & Keamanan, lalu klik dua kali lagi.",
+    "timffle_helper_step_macos": "macOS: buka berkas .pkg yang diunduh dan ikuti pemasang; kata sandi administrator tidak diperlukan.",
     "timffle_helper_step_linux": "Linux: buka terminal di folder tempat unduhan berada lalu jalankan <1>$COMMAND$</1>",
     "timffle_helper_step_after": "Lalu periksa lagi. Jika masih tertulis pembantu belum terpasang, tutup Chrome sepenuhnya (termasuk proses latar belakangnya), jalankan lagi, dan periksa sekali lagi.",
     "timffle_helper_page_safe": "Pemasang hanya bekerja untuk akun pengguna Anda: tidak memerlukan hak administrator, tidak memasang layanan latar belakang, dan tidak mengubah pengaturan keamanan apa pun.",
