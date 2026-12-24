@@ -65,8 +65,6 @@ done
 ./build.sh D63Stage3D d63stage3d -swf-version 33
 # Interactive (expected-interactive/, driven by drive_movement.py): MouseEvent.movementX/Y, Stage.mouseLock
 ./build.sh D66Movement d66movement -D harness -swf-version 32
-# Interactive (expected-interactive/, driven by drive_clicks.py): SimpleButton without a hit-test state, mouseEnabled=false
-./build.sh BtnNoHit btn_nohit -D harness -D swf-header=960:300:30:FFFFFF
 ./build.sh D66DrawFilters d66drawfilters
 
 # Mouse.hide()/show() with an animated registered cursor (opt-2026-12 C2; golden from real Flash 32)

@@ -760,67 +760,36 @@ impl<'gc> TInteractiveObject<'gc> for Avm2Button<'gc> {
         mut point: Point<Twips>,
         require_button_mode: bool,
     ) -> Avm2MousePick<'gc> {
-        if !self.visible() {
-            return Avm2MousePick::Miss;
-        }
-        let state_child = self.get_state_child(self.0.state.get().into());
+        // The button is hovered if the mouse is over any child nodes.
+        if self.visible() && self.mouse_enabled() {
+            let state_child = self.get_state_child(self.0.state.get().into());
 
-        // Timffle: Flash Player 32 (measured, difftest btn_nohit): a button whose hit-test state has
-        // no content (null, or an empty sprite such as a SWF button without hit records) is not a
-        // mouse target itself, but the picture of its current state still counts for its parent,
-        // like the graphics of a non-interactive child. A button with mouseEnabled = false hands
-        // its hits to the parent the same way.
-        let hit_area = self
-            .0
-            .hit_area
-            .get()
-            .filter(|hit| hit.bounds(BoundsMode::Engine).is_valid());
-        let Some(hit_area) = hit_area else {
             if let Some(state_child) = state_child {
-                let mut point = point;
-                if state_child.parent().is_none() {
+                let mouse_pick = state_child
+                    .as_interactive()
+                    .map(|c| c.mouse_pick_avm2(context, point, require_button_mode));
+                match mouse_pick {
+                    None | Some(Avm2MousePick::Miss) => {}
+                    // Selecting a child of a button is equivalent to selecting the button itself
+                    _ => return Avm2MousePick::Hit(self.into()),
+                };
+            }
+
+            if let Some(hit_area) = self.0.hit_area.get() {
+                //TODO: the if below should probably always be taken, why does the hit area
+                // sometimes have a parent?
+                if hit_area.parent().is_none() {
+                    // hit_area is not actually a child, so transform point into local space before passing it down.
                     point = if let Some(point) = self.global_to_local(point) {
                         point
                     } else {
                         return Avm2MousePick::Miss;
                     }
                 }
-                if state_child.hit_test_shape(context, point, HitTestOptions::MOUSE_PICK) {
-                    return Avm2MousePick::PropagateToParent;
+                if hit_area.hit_test_shape(context, point, HitTestOptions::MOUSE_PICK) {
+                    return Avm2MousePick::Hit(self.into());
                 }
             }
-            return Avm2MousePick::Miss;
-        };
-        let hit = if self.mouse_enabled() {
-            Avm2MousePick::Hit(self.into())
-        } else {
-            Avm2MousePick::PropagateToParent
-        };
-
-        // The button is hovered if the mouse is over any child nodes.
-        if let Some(state_child) = state_child {
-            let mouse_pick = state_child
-                .as_interactive()
-                .map(|c| c.mouse_pick_avm2(context, point, require_button_mode));
-            match mouse_pick {
-                None | Some(Avm2MousePick::Miss) => {}
-                // Selecting a child of a button is equivalent to selecting the button itself
-                _ => return hit,
-            };
-        }
-
-        //TODO: the if below should probably always be taken, why does the hit area
-        // sometimes have a parent?
-        if hit_area.parent().is_none() {
-            // hit_area is not actually a child, so transform point into local space before passing it down.
-            point = if let Some(point) = self.global_to_local(point) {
-                point
-            } else {
-                return Avm2MousePick::Miss;
-            }
-        }
-        if hit_area.hit_test_shape(context, point, HitTestOptions::MOUSE_PICK) {
-            return hit;
         }
         Avm2MousePick::Miss
     }
