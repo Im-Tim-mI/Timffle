@@ -1,0 +1,22 @@
+# test=btn_nohit
+ready
+c0 hit=upcopy: mouseOver target=flash.display::SimpleButton#b0 button.state=up
+c0 hit=upcopy: mouseDown target=flash.display::SimpleButton#b0 button.state=up
+c0 hit=upcopy: click target=flash.display::SimpleButton#b0 button.state=up
+c1 hit=null: mouseOver target=flash.display::Sprite#c1 button.state=up
+c1 hit=null: mouseDown target=flash.display::Sprite#c1 button.state=up
+c1 hit=null: click target=flash.display::Sprite#c1 button.state=up
+c2 hit=emptySprite: mouseOver target=flash.display::Sprite#c2 button.state=up
+c2 hit=emptySprite: mouseDown target=flash.display::Sprite#c2 button.state=up
+c2 hit=emptySprite: click target=flash.display::Sprite#c2 button.state=up
+c3 hit=null holder.mouseChildren=false: mouseOver target=flash.display::Sprite#c3 button.state=up
+c3 hit=null holder.mouseChildren=false: mouseDown target=flash.display::Sprite#c3 button.state=up
+c3 hit=null holder.mouseChildren=false: click target=flash.display::Sprite#c3 button.state=up
+c4 hit=null button.mouseEnabled=false: mouseOver target=flash.display::Sprite#c4 button.state=up
+c4 hit=null button.mouseEnabled=false: mouseDown target=flash.display::Sprite#c4 button.state=up
+c4 hit=null button.mouseEnabled=false: click target=flash.display::Sprite#c4 button.state=up
+c5 hit=upcopy button.mouseEnabled=false: mouseOver target=flash.display::Sprite#c5 button.state=up
+c5 hit=upcopy button.mouseEnabled=false: mouseDown target=flash.display::Sprite#c5 button.state=up
+c5 hit=upcopy button.mouseEnabled=false: click target=flash.display::Sprite#c5 button.state=up
+click on stage ~ at 400,200
+# done
